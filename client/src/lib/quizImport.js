@@ -1,11 +1,21 @@
 const LETTER_INDEX = { A: 0, B: 1, C: 2, D: 3 };
 
-export function buildChatGptPrompt({ topic, count, difficulty, existingQuestions = [] }) {
+export function buildChatGptPrompt({
+  topic,
+  count,
+  difficulty,
+  existingQuestions = [],
+  sourceText = '',
+}) {
   const alreadyAsked = existingQuestions.filter(Boolean).slice(0, 20);
   const avoid = alreadyAsked.length
     ? `\n- Do not duplicate or rephrase these questions already in the quiz:\n${alreadyAsked
         .map((question) => `  - ${question}`)
         .join('\n')}`
+    : '';
+  const source = String(sourceText ?? '').trim().slice(0, 12_000);
+  const material = source
+    ? `\n\nBase the questions on this source material and use its facts, names, and terms:\n"""\n${source}\n"""`
     : '';
   return `You are creating a multiple-choice quiz for a live classroom game.
 Topic: ${topic}
@@ -13,15 +23,16 @@ Number of questions: ${count}
 Difficulty: ${difficulty}
 
 Reply with ONLY a JSON object in this exact shape, with no commentary and no markdown:
-{"title":"Short quiz title","questions":[{"text":"Question?","options":["First option","Second option","Third option","Fourth option"],"correctIndex":0,"timeLimit":20}]}
+{"title":"Short quiz title","questions":[{"text":"Question?","options":["First option","Second option","Third option","Fourth option"],"correctIndex":0,"timeLimit":20,"difficulty":"medium"}]}
 
 Rules:
 - Exactly ${count} questions.
 - Exactly 4 options per question and one correct answer.
 - correctIndex is the 0-based index of the correct option (0, 1, 2, or 3).
 - timeLimit is a whole number of seconds between 10 and 30.
+- Label every question with difficulty as easy, medium, or hard; use the requested difficulty as the baseline.
 - Questions under 200 characters, options under 80 characters.
-- Factual, unambiguous, and age-appropriate.${avoid}`;
+- Factual, unambiguous, and age-appropriate.${avoid}${material}`;
 }
 
 export async function copyText(text) {
@@ -147,7 +158,10 @@ export function normalizeImportedQuiz(raw) {
     const timeLimit = Number.isFinite(seconds)
       ? Math.min(60, Math.max(10, Math.round(seconds)))
       : 20;
-    return { text, options, correctIndex, timeLimit };
+    const level =
+      typeof question?.difficulty === 'string' ? question.difficulty.toLowerCase() : '';
+    const difficulty = ['easy', 'medium', 'hard'].includes(level) ? level : undefined;
+    return { text, options, correctIndex, timeLimit, ...(difficulty ? { difficulty } : {}) };
   });
   return { title, questions };
 }

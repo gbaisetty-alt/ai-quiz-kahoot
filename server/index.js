@@ -59,14 +59,16 @@ function aiRateLimited(ip) {
 
 const AI_PROMPT = `You write multiple-choice quiz questions for a live classroom game.
 Return ONLY a JSON object shaped like:
-{"title":"Short quiz title","questions":[{"text":"question","options":["option A","option B","option C","option D"],"correctIndex":0,"timeLimit":20}]}
+{"title":"Short quiz title","questions":[{"text":"question","options":["option A","option B","option C","option D"],"correctIndex":0,"timeLimit":20,"difficulty":"medium"}]}
 Rules:
 - Produce exactly the requested number of questions.
 - Each question has exactly 4 plausible options and exactly one correct answer.
 - correctIndex is the 0-based index of the correct option.
 - timeLimit is a whole number between 10 and 30 seconds.
+- Label every question with difficulty as easy, medium, or hard; use the requested difficulty as the baseline.
 - Question text is under 200 characters. Options are under 80 characters and contain no "A)" or "1." prefixes.
-- Questions must be factual, unambiguous, and age-appropriate.`;
+- Questions must be factual, unambiguous, and age-appropriate.
+- If source material is provided, base the questions on it and use its facts and terminology.`;
 
 app.post('/api/ai/quiz', async (req, res) => {
   if (!process.env.OPENAI_API_KEY) {
@@ -98,6 +100,7 @@ app.post('/api/ai/quiz', async (req, res) => {
         .filter(Boolean)
         .slice(0, 20)
     : [];
+  const source = cleanText(req.body?.source, 16_000);
   const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
 
   let upstream;
@@ -122,7 +125,7 @@ app.post('/api/ai/quiz', async (req, res) => {
                     .map((question) => `- ${question}`)
                     .join('\n')}`
                 : ''
-            }`,
+            }${source ? `\n\nBase the questions on this source material:\n${source}` : ''}`,
           },
         ],
       }),
@@ -229,7 +232,8 @@ function normalizeQuiz(raw) {
     }
     const seconds = Number(q?.timeLimit);
     const timeLimit = Number.isFinite(seconds) ? Math.min(60, Math.max(10, Math.round(seconds))) : 20;
-    return { text, options, correctIndex: q.correctIndex, timeLimit };
+    const level = ['easy', 'medium', 'hard'].includes(q?.difficulty) ? q.difficulty : undefined;
+    return { text, options, correctIndex: q.correctIndex, timeLimit, ...(level ? { difficulty: level } : {}) };
   });
   return { title, questions };
 }
@@ -275,6 +279,7 @@ function questionPayload(room) {
     question: q.text,
     options: q.options,
     timeLimit: q.timeLimit,
+    difficulty: q.difficulty,
     endsAt: room.questionEndsAt,
     serverNow: Date.now(),
     answered: room.answers.size,

@@ -6,7 +6,8 @@ A real-time, multiplayer live quiz game inspired by Kahoot. The host runs the ga
 
 - Landing page with **Host a Quiz** and **Join a Game** flows
 - Quiz builder: title, unlimited questions (up to 50), 4 answers each, correct answer, per-question timer (presets or any custom value from 10–60s)
-- **ChatGPT quiz generation**: copy a ready-made prompt into [chatgpt.com](https://chatgpt.com), paste its JSON reply back, and the questions, options, answer key, and timers load into the editor. Choose **Add** to mix AI questions with ones you wrote yourself (the prompt avoids duplicates) or **Replace** to swap them in. Works with no API key or account in the app; adding an OpenAI key enables one-click generation instead
+- **ChatGPT quiz generation**: copy a ready-made prompt into [chatgpt.com](https://chatgpt.com), paste its JSON reply back, and the questions, options, answer key, and timers load into the editor. Choose **Add** to mix AI questions with ones you wrote yourself (the prompt avoids duplicates) or **Replace** to swap them in. Attach lecture notes or slides (PDF, DOCX, TXT, MD, CSV, JSON) and their text is fed into the prompt, so questions come from your own material. Works with no API key or account in the app; adding an OpenAI key enables one-click generation instead
+- **Difficulty labels**: every question can be tagged **Easy**, **Medium**, or **Hard** in the editor. AI-generated questions arrive pre-labelled, and the badge is shown on the host screen and on players' phones while the question is live
 - Pick-your-avatar join screen with a Wizarding-world set (wizard, witch, owl, serpent, lion, unicorn, dragon…) and animal favorites — avatars appear in the lobby, scoreboards, and podium
 - Built-in sample quiz so you can play immediately
 - Host lobby with a random 6-digit PIN, live-updating player list, copyable PIN and join link
@@ -93,11 +94,14 @@ The **Generate with ChatGPT** panel in the quiz builder works in two modes.
 ### No key needed: copy, ask, paste
 
 1. Pick **Add** or **Replace** in the panel header. Add keeps the questions you already wrote and appends the AI ones (the prompt asks ChatGPT not to repeat them); Replace swaps everything. Add is the default.
-2. Type a topic, pick the question count and difficulty, and press **Copy prompt**.
-3. Press **Open ChatGPT**, paste the prompt, and send it.
-4. Copy ChatGPT's reply and paste it into **Paste ChatGPT's reply** in QuizBlitz, then press **Import quiz**.
+2. Optionally press **Attach notes or slides** to add up to 3 source files (PDF, DOCX, TXT, MD, CSV, JSON; 8 MB each). The extracted text — up to ~12,000 characters — is embedded in the prompt, so ChatGPT writes questions from your syllabus or lecture material. Scanned PDFs with no selectable text and PowerPoint files are not supported (export slides to PDF first).
+3. Type a topic (or just "use the attached notes"), pick the question count and difficulty, and press **Copy prompt**.
+4. Press **Open ChatGPT**, paste the prompt, and send it.
+5. Copy ChatGPT's reply and paste it into **Paste ChatGPT's reply** in QuizBlitz, then press **Import quiz**.
 
-The importer accepts a bare JSON object, a JSON array of questions, a fenced code block, or JSON wrapped in ChatGPT's commentary. It also understands `correctIndex`, `correctAnswer` as "A"–"D", or the correct answer's exact text. Everything is validated before it replaces the editor's questions, and the result is fully editable. With **Add**, your existing quiz title is kept; the AI's title is only used when yours is empty. The usual 50-question quiz limit applies to the combined list.
+The importer accepts a bare JSON object, a JSON array of questions, a fenced code block, or JSON wrapped in ChatGPT's commentary. It also understands `correctIndex`, `correctAnswer` as "A"–"D", or the correct answer's exact text, and reads the optional `difficulty` field (`easy`, `medium`, `hard`). Everything is validated before it replaces the editor's questions, and the result is fully editable. With **Add**, your existing quiz title is kept; the AI's title is only used when yours is empty. The usual 50-question quiz limit applies to the combined list.
+
+PDF and DOCX text extraction runs entirely in the browser (`pdfjs-dist` and `mammoth`, loaded on demand) — files are never uploaded to the server.
 
 ### Optional: one-click generation with an OpenAI key
 

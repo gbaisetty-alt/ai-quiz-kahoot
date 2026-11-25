@@ -15,6 +15,7 @@ import {
 import Avatar from '../components/Avatar.jsx';
 import Brand from '../components/Brand.jsx';
 import Button from '../components/Button.jsx';
+import DifficultyBadge from '../components/DifficultyBadge.jsx';
 import Confetti from '../components/Confetti.jsx';
 import LeaderboardList from '../components/LeaderboardList.jsx';
 import Shape from '../components/Shape.jsx';
@@ -384,6 +385,9 @@ export default function PlayerGame() {
                   <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-accent">
                     Question {question.index + 1} of {question.total}
                   </p>
+                  {question.difficulty && (
+                    <DifficultyBadge level={question.difficulty} className="mt-1.5" />
+                  )}
                   <p className="mt-1 text-xs text-white/45">
                     {expired ? 'Time is up — hold on.' : 'Look up at the host screen, then tap a shape.'}
                   </p>

@@ -9,7 +9,9 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  FileText,
   ListChecks,
+  Paperclip,
   Play,
   Plus,
   Sparkles,
@@ -29,10 +31,18 @@ import {
   extractQuizJson,
   normalizeImportedQuiz,
 } from '../lib/quizImport.js';
+import { extractTextFromFile } from '../lib/fileText.js';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
 const TIME_OPTIONS = [10, 15, 20, 30];
 const MAX_QUESTIONS = 50;
+const MAX_SOURCE_FILES = 3;
+
+const DIFFICULTY_STYLES = {
+  easy: 'bg-answer-green/20 text-[#9ef0b8]',
+  medium: 'bg-answer-yellow/20 text-[#ffe08a]',
+  hard: 'bg-answer-red/20 text-[#ffb3c1]',
+};
 
 const questionHasContent = (question) =>
   Boolean(
@@ -224,6 +234,44 @@ function QuestionEditor({ question, index, count, onChange, onOptionChange, onRe
           ? 'Tap the check on the correct answer.'
           : `Answer ${LETTERS[question.correctIndex]} is marked correct.`}
       </p>
+
+      <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-1">
+        <span className="mr-1 text-[10px] font-bold uppercase tracking-[0.14em] text-white/30">
+          Difficulty
+        </span>
+        {['easy', 'medium', 'hard'].map((level) => {
+          const active = question.difficulty === level;
+          return (
+            <button
+              key={level}
+              type="button"
+              onClick={() => onChange({ difficulty: level })}
+              aria-pressed={active}
+              title={`Label question ${index + 1} as ${level}`}
+              className={`rounded-full px-2.5 py-1 text-[11px] font-bold capitalize transition ring-1 ring-inset ${
+                active
+                  ? `${DIFFICULTY_STYLES[level]} ring-transparent`
+                  : 'bg-white/5 text-white/50 ring-white/10 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              {level}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => onChange({ difficulty: undefined })}
+          aria-pressed={!question.difficulty}
+          title={`Remove the difficulty label from question ${index + 1}`}
+          className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition ring-1 ring-inset ${
+            question.difficulty
+              ? 'bg-white/5 text-white/50 ring-white/10 hover:bg-white/10 hover:text-white'
+              : 'bg-white/15 text-white ring-transparent'
+          }`}
+        >
+          None
+        </button>
+      </div>
     </motion.section>
   );
 }
@@ -244,6 +292,7 @@ export default function CreateQuiz() {
   const [aiEnabled, setAiEnabled] = useState(false);
   const [aiMode, setAiMode] = useState('add');
   const [pasteText, setPasteText] = useState('');
+  const [sourceFiles, setSourceFiles] = useState([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -260,6 +309,55 @@ export default function CreateQuiz() {
 
   const preparedQuestions = aiMode === 'add' ? questions.filter(questionHasContent) : [];
 
+  const sourceText = sourceFiles
+    .filter((file) => file.status === 'ready')
+    .map((file) => `${file.name}:\n${file.text}`)
+    .join('\n\n')
+    .slice(0, 12_000);
+  const filesReading = sourceFiles.some((file) => file.status === 'reading');
+
+  async function addSourceFiles(fileList) {
+    const incoming = [...fileList];
+    if (!incoming.length) return;
+    setAiError('');
+    setAiNotice('');
+    const room = MAX_SOURCE_FILES - sourceFiles.length;
+    if (room <= 0) {
+      setAiError(`You can attach up to ${MAX_SOURCE_FILES} source files.`);
+      return;
+    }
+    const selected = incoming.slice(0, room);
+    if (incoming.length > room) {
+      setAiError(`Only the first ${room} file${room === 1 ? '' : 's'} were added (${MAX_SOURCE_FILES} max).`);
+    }
+    const entries = selected.map((file) => ({ id: uid(), name: file.name, status: 'reading' }));
+    setSourceFiles((prev) => [...prev, ...entries]);
+    await Promise.all(
+      selected.map(async (file, index) => {
+        const entry = entries[index];
+        try {
+          const text = await extractTextFromFile(file);
+          setSourceFiles((prev) =>
+            prev.map((item) =>
+              item.id === entry.id
+                ? { ...item, status: 'ready', text, chars: text.length }
+                : item,
+            ),
+          );
+        } catch (err) {
+          setSourceFiles((prev) =>
+            prev.map((item) =>
+              item.id === entry.id ? { ...item, status: 'error', error: err.message } : item,
+            ),
+          );
+        }
+      }),
+    );
+  }
+
+  const removeSourceFile = (id) =>
+    setSourceFiles((prev) => prev.filter((file) => file.id !== id));
+
   const aiPromptPreview = buildChatGptPrompt({
     topic: aiTopic.trim() || 'your topic',
     count: aiCount,
@@ -268,6 +366,7 @@ export default function CreateQuiz() {
       .map((question) => question.text.trim())
       .filter(Boolean)
       .slice(0, 20),
+    sourceText,
   });
 
   function applyDraft(draft) {
@@ -278,6 +377,7 @@ export default function CreateQuiz() {
         options: [...question.options],
         correctIndex: question.correctIndex,
         timeLimit: question.timeLimit,
+        difficulty: question.difficulty ?? aiDifficulty,
       }),
     );
     if (base.length + incoming.length > MAX_QUESTIONS) {
@@ -298,9 +398,15 @@ export default function CreateQuiz() {
       setAiError('Describe a topic first, like "The solar system for grade 7".');
       return;
     }
+    if (filesReading) {
+      setAiError('Wait for the attached file to finish reading, then copy the prompt.');
+      return;
+    }
     try {
       await copyText(aiPromptPreview);
-      setAiNotice('Prompt copied. Paste it into ChatGPT, then paste the reply below.');
+      setAiNotice(
+        `Prompt copied${sourceText ? ' with your notes' : ''}. Paste it into ChatGPT, then paste the reply below.`,
+      );
     } catch {
       setAiError('Could not copy automatically. Open the prompt preview and copy it manually.');
     }
@@ -361,6 +467,7 @@ export default function CreateQuiz() {
             options: [...q.options],
             correctIndex: q.correctIndex,
             timeLimit: q.timeLimit,
+            difficulty: q.difficulty,
           }),
         ),
       );
@@ -374,6 +481,10 @@ export default function CreateQuiz() {
   async function generateWithAI() {
     if (!aiTopic.trim()) {
       setAiError('Describe a topic first, like "The solar system for grade 7".');
+      return;
+    }
+    if (filesReading) {
+      setAiError('Wait for the attached file to finish reading before generating.');
       return;
     }
     if (aiMode === 'add' && preparedQuestions.length + aiCount > MAX_QUESTIONS) {
@@ -400,6 +511,7 @@ export default function CreateQuiz() {
                   .filter(Boolean)
                   .slice(0, 20)
               : [],
+          source: sourceText,
         }),
         signal: AbortSignal.timeout(60_000),
       });
@@ -452,6 +564,7 @@ export default function CreateQuiz() {
         options: q.options.map((opt) => opt.trim()),
         correctIndex: q.correctIndex,
         timeLimit: q.timeLimit,
+        ...(q.difficulty ? { difficulty: q.difficulty } : {}),
       })),
     };
     const res = await request('host:create', { quiz });
@@ -658,6 +771,72 @@ export default function CreateQuiz() {
                   )}
                 </div>
               </div>
+
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <label
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-2 text-[11px] font-bold text-white/70 ring-1 ring-inset ring-white/15 transition hover:bg-white/15 hover:text-white focus-within:ring-2 focus-within:ring-accent/60 ${
+                    sourceFiles.length >= MAX_SOURCE_FILES
+                      ? 'pointer-events-none opacity-40'
+                      : ''
+                  }`}
+                >
+                  <Paperclip className="h-3.5 w-3.5" />
+                  Attach notes or slides
+                  <input
+                    type="file"
+                    multiple
+                    accept=".pdf,.docx,.txt,.md,.markdown,.csv,.json"
+                    aria-label="Attach files for AI question generation"
+                    className="sr-only"
+                    onChange={(e) => {
+                      addSourceFiles(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                <span className="text-[11px] leading-snug text-white/35">
+                  PDF, DOCX, TXT, MD, CSV, JSON · up to {MAX_SOURCE_FILES} files, 8 MB each
+                </span>
+              </div>
+
+              {sourceFiles.length > 0 && (
+                <ul className="mt-2 space-y-1.5">
+                  {sourceFiles.map((file) => (
+                    <li
+                      key={file.id}
+                      className="flex items-center gap-2 rounded-xl bg-black/25 px-3 py-2 text-[11px] ring-1 ring-inset ring-white/10"
+                    >
+                      <FileText className="h-3.5 w-3.5 shrink-0 text-accent" />
+                      <span className="min-w-0 flex-1 truncate font-semibold text-white/75">
+                        {file.name}
+                      </span>
+                      <span
+                        className={`shrink-0 font-medium ${
+                          file.status === 'error'
+                            ? 'text-[#ffb3c1]'
+                            : file.status === 'reading'
+                              ? 'text-white/40'
+                              : 'text-[#9ef0b8]'
+                        }`}
+                      >
+                        {file.status === 'reading'
+                          ? 'Reading…'
+                          : file.status === 'error'
+                            ? file.error
+                            : `${(file.chars / 1000).toFixed(1)}k chars ready`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeSourceFile(file.id)}
+                        aria-label={`Remove ${file.name}`}
+                        className="shrink-0 rounded p-0.5 text-white/40 transition hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
 
               {aiNotice && (
                 <p role="status" className="mt-2 text-xs font-medium text-[#9ef0b8]">

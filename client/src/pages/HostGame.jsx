@@ -22,6 +22,7 @@ import Avatar from '../components/Avatar.jsx';
 import Brand from '../components/Brand.jsx';
 import Button from '../components/Button.jsx';
 import Confetti from '../components/Confetti.jsx';
+import DifficultyBadge from '../components/DifficultyBadge.jsx';
 import LeaderboardList from '../components/LeaderboardList.jsx';
 import Shape from '../components/Shape.jsx';
 import TimerRing from '../components/TimerRing.jsx';
@@ -529,6 +530,7 @@ export default function HostGame() {
                 <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold">
                   Question {question.index + 1} / {progressTotal}
                 </span>
+                <DifficultyBadge level={question.difficulty} />
                 <EndGameButton onClick={() => setConfirmEnd(true)} />
               </>
             }
@@ -540,6 +542,9 @@ export default function HostGame() {
                 <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-accent">
                   Question {question.index + 1} of {progressTotal}
                 </p>
+                {question.difficulty && (
+                  <DifficultyBadge level={question.difficulty} className="mt-1.5" />
+                )}
                 <p className="mt-0.5 text-xs text-white/40">Read it out, then let them tap.</p>
               </div>
               <TimerRing secondsLeft={secondsLeft} timeLimit={timeLimit} size={88} />
