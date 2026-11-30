@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
+import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertCircle,
   ArrowRight,
@@ -413,6 +414,28 @@ export default function HostGame() {
                     )}
                   </button>
                 </div>
+
+                {pin && (
+                  <div className="mt-3 flex items-center gap-4 rounded-2xl bg-white/[0.06] p-3 ring-1 ring-inset ring-white/10">
+                    <div className="shrink-0 rounded-xl bg-white p-2 shadow-lg shadow-black/30">
+                      <QRCodeSVG
+                        value={joinUrl}
+                        size={96}
+                        level="M"
+                        marginSize={0}
+                        bgColor="#ffffff"
+                        fgColor="#0a1c2e"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-white">Scan to join</p>
+                      <p className="mt-0.5 text-xs leading-relaxed text-white/45">
+                        Point a phone camera at the code — the player page opens with the PIN
+                        already filled in.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 <Button
                   size="lg"

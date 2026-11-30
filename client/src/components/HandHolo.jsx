@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Camera, CameraOff, Hand, Lock, Radar, ShieldCheck } from 'lucide-react';
+import { Bot, Camera, CameraOff, Hand, Lock, Radar, ShieldCheck } from 'lucide-react';
 import Button from './Button.jsx';
+import HoloRobot from './HoloRobot.jsx';
 import holoHand from '../assets/holo-hand.webp';
 
 const WASM_ROOT = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm';
@@ -9,6 +10,34 @@ const MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
 const TIPS = [4, 8, 12, 16, 20];
+
+const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+
+function handMetrics(landmarks) {
+  const pts = landmarks.map((lm) => ({ x: 1 - lm.x, y: lm.y }));
+  const palmIndexes = [0, 5, 9, 13, 17];
+  const palm = palmIndexes.reduce(
+    (acc, i) => ({ x: acc.x + pts[i].x / palmIndexes.length, y: acc.y + pts[i].y / palmIndexes.length }),
+    { x: 0, y: 0 },
+  );
+  const wrist = pts[0];
+  const mid = pts[9];
+  const scale = Math.hypot(mid.x - wrist.x, mid.y - wrist.y) || 0.05;
+
+  const reach = (i) => Math.hypot(pts[i].x - wrist.x, pts[i].y - wrist.y) / scale;
+  const fingers = [8, 12, 16, 20].map((i) => clamp((reach(i) - 1.3) / 1.0, 0, 1));
+  const thumb = clamp((reach(4) - 0.8) / 1.0, 0, 1);
+  const spread = fingers.reduce((a, b) => a + b, 0);
+  const pinchDist = Math.hypot(pts[4].x - pts[8].x, pts[4].y - pts[8].y) / scale;
+
+  return {
+    x: clamp((palm.x - 0.5) * 2.2, -1, 1),
+    y: clamp((palm.y - 0.5) * 2.2, -1, 1),
+    lean: clamp(Math.atan2(mid.x - wrist.x, wrist.y - mid.y) / (Math.PI / 3), -1, 1),
+    extend: (spread + thumb) / 5,
+    pinch: clamp(1 - pinchDist / 1.1, 0, 1),
+  };
+}
 
 const HAND_CONNECTIONS = [
   [0, 1], [1, 2], [2, 3], [3, 4],
@@ -37,6 +66,7 @@ export default function HandHolo() {
   const landmarkerRef = useRef(null);
   const streamRef = useRef(null);
   const rafRef = useRef(0);
+  const robotRef = useRef(null);
   const [status, setStatus] = useState('idle');
   const [message, setMessage] = useState('');
   const [handsSeen, setHandsSeen] = useState(0);
@@ -59,6 +89,7 @@ export default function HandHolo() {
     setStatus('idle');
     setMessage('');
     setHandsSeen(0);
+    robotRef.current?.update(null);
   };
 
   useEffect(() => () => {
@@ -101,6 +132,7 @@ export default function HandHolo() {
       setMessage('');
       setStatus('live');
       lastTimeRef.current = -1;
+      metricsRef.current = null;
       loop();
     } catch (error) {
       const stream = streamRef.current;
@@ -120,6 +152,7 @@ export default function HandHolo() {
   }
 
   const lastTimeRef = useRef(-1);
+  const metricsRef = useRef(null);
 
   function loop() {
     const video = videoRef.current;
@@ -137,6 +170,11 @@ export default function HandHolo() {
           result = null;
         }
       }
+      if (result) {
+        const primary = result.landmarks?.[0];
+        metricsRef.current = primary ? handMetrics(primary) : null;
+      }
+      robotRef.current?.update(metricsRef.current);
       draw(canvas, video, result);
       setHandsSeen(result?.landmarks?.length ?? 0);
     }
@@ -279,6 +317,9 @@ export default function HandHolo() {
             <ShieldCheck className="h-4 w-4 text-emerald-300" /> Runs on your device — video never leaves the browser
           </li>
           <li className="flex items-center gap-2">
+            <Bot className="h-4 w-4 text-cyan-300" /> BOLT the robot copies your hand — lean, reach, pinch
+          </li>
+          <li className="flex items-center gap-2">
             <Lock className="h-4 w-4 text-violet-300" /> Off until you press the button
           </li>
         </ul>
@@ -376,6 +417,13 @@ export default function HandHolo() {
               }}
               aria-hidden="true"
             />
+
+            <div className="pointer-events-none absolute bottom-2 right-2 flex flex-col items-end">
+              <HoloRobot ref={robotRef} className="h-28 w-auto drop-shadow-[0_0_18px_rgba(34,211,238,0.35)] sm:h-36" />
+              <span className="mt-0.5 rounded-full bg-black/40 px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.18em] text-cyan-200/70 ring-1 ring-inset ring-cyan-300/20 backdrop-blur">
+                BOLT · hand-linked
+              </span>
+            </div>
 
             <div className="pointer-events-none absolute inset-3" aria-hidden="true">
               <span className="absolute left-0 top-0 h-5 w-5 rounded-tl-md border-l-2 border-t-2 border-cyan-300/50" />

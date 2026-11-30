@@ -9,9 +9,11 @@ A real-time, multiplayer live quiz game inspired by Kahoot. The host runs the ga
 - **ChatGPT quiz generation**: copy a ready-made prompt into [chatgpt.com](https://chatgpt.com), paste its JSON reply back, and the questions, options, answer key, and timers load into the editor. Choose **Add** to mix AI questions with ones you wrote yourself (the prompt avoids duplicates) or **Replace** to swap them in. Attach lecture notes or slides (PDF, DOCX, TXT, MD, CSV, JSON) and their text is fed into the prompt, so questions come from your own material. Works with no API key or account in the app; adding an OpenAI key enables one-click generation instead
 - **Difficulty labels**: every question can be tagged **Easy**, **Medium**, or **Hard** in the editor. AI-generated questions arrive pre-labelled, and the badge is shown on the host screen and on players' phones while the question is live
 - **Holo-cam hand tracking**: the landing page has an optional webcam demo that draws a glowing wireframe twin of your hand (MediaPipe HandLandmarker, up to two hands × 21 points). It only starts when you press the button, and video never leaves the browser — no server, no uploads
+- **BOLT the holo-bot**: a robot drawn next to the camera feed that copies your hand — it slides with your palm, leans with your wrist, raises its arms as your fingers extend, and blinks when you pinch thumb and index together
+- **QR join**: the host lobby shows a scannable QR code next to the PIN. Pointing a phone camera at it opens the player page with the PIN already filled in — no typing
 - Pick-your-avatar join screen with a Wizarding-world set (wizard, witch, owl, serpent, lion, unicorn, dragon…) and animal favorites — avatars appear in the lobby, scoreboards, and podium
 - Built-in sample quiz so you can play immediately
-- Host lobby with a random 6-digit PIN, live-updating player list, copyable PIN and join link
+- Host lobby with a random 6-digit PIN, live-updating player list, copyable PIN and join link, and a scan-to-join QR code
 - Live gameplay: countdown synchronized to the server clock every 30s (immune to device clock drift), answer-count tracking, early reveal when everyone answers
 - Kahoot-style scoring: up to 1,000 points per correct answer based on response speed
 - Answer reveal with a live bar chart of choices; per-player "Correct!" / "Wrong!" and points
