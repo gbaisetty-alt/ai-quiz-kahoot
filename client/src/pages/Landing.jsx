@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { motion, useTransform } from 'framer-motion';
 import {
   ArrowRight,
   Clock3,
@@ -14,10 +14,9 @@ import {
 } from 'lucide-react';
 import Brand from '../components/Brand.jsx';
 import Button from '../components/Button.jsx';
+import Hologram from '../components/Hologram.jsx';
 import Shape from '../components/Shape.jsx';
-import { ANSWERS } from '../lib/answers.js';
-
-const MOCK_OPTIONS = ['Venus', 'Mars', 'Jupiter', 'Mercury'];
+import { usePointerParallax } from '../lib/usePointerParallax.js';
 
 const rise = {
   hidden: { opacity: 0, y: 26 },
@@ -28,7 +27,7 @@ const STEPS = [
   {
     icon: FilePlus2,
     title: 'Build a quiz',
-    text: 'Add questions, four answers each, and a timer. Or load the ready-made sample quiz.',
+    text: 'Add questions, four answers each, and a timer. Or let AI draft them from your notes.',
   },
   {
     icon: Smartphone,
@@ -42,26 +41,68 @@ const STEPS = [
   },
 ];
 
-export default function Landing() {
+const GRID_MASK =
+  'radial-gradient(ellipse 75% 65% at 50% 28%, black 35%, transparent 78%)';
+
+function HeroBackdrop({ pointer }) {
+  const gridX = useTransform(pointer.x, [-1, 1], [22, -22]);
+  const gridY = useTransform(pointer.y, [-1, 1], [16, -16]);
+  const shapeX = useTransform(pointer.x, [-1, 1], [-26, 26]);
+  const shapeY = useTransform(pointer.y, [-1, 1], [-18, 18]);
+  const shapeX2 = useTransform(pointer.x, [-1, 1], [34, -34]);
+  const shapeY2 = useTransform(pointer.y, [-1, 1], [22, -22]);
+
   return (
-    <div className="relative min-h-dvh overflow-hidden bg-arena">
-      <div className="pointer-events-none absolute inset-0" aria-hidden="true">
+    <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+      <motion.div
+        style={{ x: gridX, y: gridY, WebkitMaskImage: GRID_MASK, maskImage: GRID_MASK }}
+        className="absolute -inset-10 bg-[linear-gradient(rgba(125,211,252,0.08)_1px,transparent_1px),linear-gradient(90deg,rgba(125,211,252,0.08)_1px,transparent_1px)] [background-size:64px_64px]"
+      />
+      <div className="absolute left-1/2 top-0 h-[420px] w-[820px] -translate-x-1/2 rounded-full bg-brand/25 blur-[120px]" />
+      <motion.div style={{ x: shapeX, y: shapeY }} className="absolute -left-10 top-40">
         <Shape
           type="triangle"
-          className="animate-float-slow absolute -left-10 top-40 h-40 w-40 rotate-12 text-white/[0.05]"
+          className="animate-float-slow h-40 w-40 rotate-12 text-cyan-300/[0.08]"
         />
+      </motion.div>
+      <motion.div style={{ x: shapeX2, y: shapeY2 }} className="absolute -right-16 top-24">
         <Shape
           type="circle"
-          className="animate-float-slow absolute -right-16 top-24 h-64 w-64 text-[#ffcc00]/[0.07] [animation-delay:-2s]"
+          className="animate-float-slow h-64 w-64 text-[#ffcc00]/[0.07] [animation-delay:-2s]"
         />
+      </motion.div>
+      <motion.div
+        style={{ x: shapeX, y: shapeY2 }}
+        className="absolute bottom-24 left-1/3 hidden lg:block"
+      >
         <Shape
           type="diamond"
-          className="animate-float-slow absolute bottom-24 left-1/3 hidden h-28 w-28 rotate-12 text-[#ff5fa2]/[0.08] lg:block"
+          className="animate-float-slow h-28 w-28 rotate-12 text-[#ff5fa2]/[0.08]"
         />
-        <div className="absolute left-1/2 top-0 h-[420px] w-[820px] -translate-x-1/2 rounded-full bg-brand/25 blur-[120px]" />
-      </div>
+      </motion.div>
+      <div className="absolute inset-x-0 top-[560px] h-px bg-gradient-to-r from-transparent via-cyan-300/25 to-transparent" />
+    </div>
+  );
+}
 
-      <header className="relative mx-auto flex w-full max-w-6xl items-center justify-between px-5 py-5 sm:px-8 sm:py-6">
+export default function Landing() {
+  const pointer = usePointerParallax();
+
+  return (
+    <div className="relative min-h-dvh overflow-hidden bg-arena">
+      <HeroBackdrop pointer={pointer} />
+
+      {pointer.active && (
+        <motion.div
+          style={{ x: pointer.px, y: pointer.py }}
+          className="pointer-events-none fixed left-0 top-0 z-0"
+          aria-hidden="true"
+        >
+          <div className="h-[560px] w-[560px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(34,211,238,0.10),rgba(139,92,246,0.08)_45%,transparent_72%)] blur-2xl" />
+        </motion.div>
+      )}
+
+      <header className="relative z-20 mx-auto flex w-full max-w-6xl items-center justify-between px-5 py-5 sm:px-8 sm:py-6">
         <Brand />
         <nav className="flex items-center gap-2 text-sm sm:gap-3">
           <Link
@@ -76,7 +117,7 @@ export default function Landing() {
         </nav>
       </header>
 
-      <main className="relative mx-auto w-full max-w-6xl px-5 pb-20 sm:px-8">
+      <main className="relative z-10 mx-auto w-full max-w-6xl px-5 pb-20 sm:px-8">
         <section className="grid items-center gap-12 pt-6 lg:grid-cols-[1.02fr_0.98fr] lg:gap-8 lg:pt-14">
           <motion.div
             initial="hidden"
@@ -86,10 +127,10 @@ export default function Landing() {
           >
             <motion.div
               variants={rise}
-              className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white/80 ring-1 ring-inset ring-white/15"
+              className="inline-flex items-center gap-2 rounded-full bg-cyan-300/10 px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-cyan-100 ring-1 ring-inset ring-cyan-300/25"
             >
-              <Sparkles className="h-3.5 w-3.5 text-accent" />
-              Real-time multiplayer quizzes
+              <Sparkles className="h-3.5 w-3.5 text-cyan-300" />
+              Holo-ready · real-time quizzes
             </motion.div>
 
             <motion.h1
@@ -98,12 +139,15 @@ export default function Landing() {
             >
               Quiz night,
               <br />
-              <span className="bg-gradient-to-r from-accent via-[#ffd75e] to-[#ff9d5c] bg-clip-text text-transparent">
+              <span className="bg-gradient-to-r from-cyan-300 via-[#c4b5fd] to-accent bg-clip-text text-transparent">
                 leveled up.
               </span>
             </motion.h1>
 
-            <motion.p variants={rise} className="mt-5 max-w-md text-base leading-relaxed text-white/70 sm:text-lg">
+            <motion.p
+              variants={rise}
+              className="mt-5 max-w-md text-base leading-relaxed text-white/70 sm:text-lg"
+            >
               Host a live quiz on the big screen. Everyone answers from their phone with a
               six-digit PIN, and the leaderboard updates in real time.
             </motion.p>
@@ -122,10 +166,10 @@ export default function Landing() {
 
             <motion.ul
               variants={rise}
-              className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium text-white/55"
+              className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-2 font-mono text-[11px] uppercase tracking-[0.12em] text-white/45"
             >
               <li className="flex items-center gap-1.5">
-                <Zap className="h-3.5 w-3.5 text-accent" /> No app downloads
+                <Zap className="h-3.5 w-3.5 text-cyan-300" /> No app downloads
               </li>
               <li className="flex items-center gap-1.5">
                 <Users className="h-3.5 w-3.5 text-[#7dd3fc]" /> Up to 200 players
@@ -136,70 +180,7 @@ export default function Landing() {
             </motion.ul>
           </motion.div>
 
-          <motion.div
-            initial={{ opacity: 0, y: 40, rotate: -2 }}
-            animate={{ opacity: 1, y: 0, rotate: 0 }}
-            transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1], delay: 0.15 }}
-            className="relative mx-auto w-full max-w-md lg:max-w-[460px]"
-          >
-            <div
-              className="absolute -inset-6 rounded-[2.75rem] bg-gradient-to-br from-brand/50 via-[#ff5fa2]/20 to-transparent blur-2xl"
-              aria-hidden="true"
-            />
-            <div className="relative rounded-[2rem] glass card-glow p-4 sm:p-5">
-              <div className="flex items-center justify-between text-[11px] font-semibold">
-                <span className="rounded-full bg-white/10 px-2.5 py-1 text-white/75">
-                  Question 2 of 8
-                </span>
-                <span className="flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-white/75">
-                  <Clock3 className="h-3 w-3 text-accent" /> 18s
-                </span>
-              </div>
-
-              <p className="mt-4 font-display text-lg font-extrabold leading-snug text-balance sm:text-xl">
-                Which planet is known as the Red Planet?
-              </p>
-
-              <div className="mt-4 grid grid-cols-2 gap-2.5">
-                {ANSWERS.map((answer, i) => (
-                  <div
-                    key={answer.key}
-                    className={`${answer.bg} flex items-center gap-2.5 rounded-xl px-3 py-3 shadow-md shadow-black/20`}
-                  >
-                    <Shape type={answer.shape} className="h-4 w-4 shrink-0 text-white/85" />
-                    <span className="truncate text-sm font-semibold">{MOCK_OPTIONS[i]}</span>
-                  </div>
-                ))}
-              </div>
-
-              <div className="mt-4 flex items-center justify-between rounded-xl bg-black/20 px-3 py-2.5 text-[11px]">
-                <span className="font-mono tracking-[0.18em] text-white/60">PIN 428 913</span>
-                <span className="flex items-center gap-1.5 font-semibold text-accent">
-                  <Users className="h-3.5 w-3.5" /> 24 players in
-                </span>
-              </div>
-            </div>
-
-            <motion.div
-              animate={{ y: [0, -10, 0] }}
-              transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut' }}
-              className="absolute -left-3 -top-5 flex items-center gap-2 rounded-2xl bg-white px-3 py-2 text-xs font-bold text-brand-night shadow-xl shadow-black/25 sm:-left-6"
-            >
-              <span className="grid h-6 w-6 place-items-center rounded-full bg-answer-green/15 text-answer-green">
-                <Shape type="circle" className="h-3 w-3" />
-              </span>
-              Maya joined
-            </motion.div>
-
-            <motion.div
-              animate={{ y: [0, 12, 0] }}
-              transition={{ duration: 5.5, repeat: Infinity, ease: 'easeInOut', delay: 0.6 }}
-              className="absolute -bottom-6 -right-2 flex items-center gap-2 rounded-2xl bg-brand-night/90 px-3 py-2 text-xs font-bold text-white shadow-xl shadow-black/30 ring-1 ring-white/15 sm:-right-6"
-            >
-              <Trophy className="h-4 w-4 text-accent" />
-              +940 pts
-            </motion.div>
-          </motion.div>
+          <Hologram x={pointer.x} y={pointer.y} active={pointer.active} />
         </section>
 
         <section className="mt-20 grid gap-4 sm:grid-cols-3 sm:gap-5">
@@ -210,10 +191,10 @@ export default function Landing() {
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, margin: '-60px' }}
               transition={{ duration: 0.5, delay: i * 0.08 }}
-              className="glass rounded-3xl p-5 sm:p-6"
+              className="glass rounded-3xl p-5 transition hover:ring-1 hover:ring-inset hover:ring-cyan-300/25 sm:p-6"
             >
               <div className="flex items-center justify-between">
-                <span className="grid h-11 w-11 place-items-center rounded-2xl bg-white/10 text-accent">
+                <span className="grid h-11 w-11 place-items-center rounded-2xl bg-cyan-300/10 text-cyan-300 ring-1 ring-inset ring-cyan-300/20">
                   <step.icon className="h-5 w-5" />
                 </span>
                 <span className="font-display text-3xl font-black text-white/10">0{i + 1}</span>
@@ -224,15 +205,23 @@ export default function Landing() {
           ))}
         </section>
 
-        <section className="mt-16 flex flex-col items-center gap-4 rounded-3xl bg-gradient-to-r from-white/[0.08] to-white/[0.03] px-6 py-10 text-center ring-1 ring-inset ring-white/10">
-          <h2 className="font-display text-2xl font-extrabold sm:text-3xl">
+        <section className="relative mt-16 flex flex-col items-center gap-4 overflow-hidden rounded-3xl bg-gradient-to-r from-cyan-300/[0.07] via-white/[0.05] to-violet-300/[0.07] px-6 py-10 text-center ring-1 ring-inset ring-cyan-300/15">
+          <div
+            className="pointer-events-none absolute inset-0 opacity-30"
+            style={{
+              backgroundImage:
+                'repeating-linear-gradient(0deg, rgba(125,211,252,0.05) 0px, rgba(125,211,252,0.05) 1px, transparent 1px, transparent 5px)',
+            }}
+            aria-hidden="true"
+          />
+          <h2 className="relative font-display text-2xl font-extrabold sm:text-3xl">
             Ready when you are.
           </h2>
-          <p className="max-w-lg text-sm text-white/60 sm:text-base">
+          <p className="relative max-w-lg text-sm text-white/60 sm:text-base">
             Load the sample quiz and go live in under a minute. Perfect for classrooms,
             game nights, and team socials.
           </p>
-          <div className="mt-2 flex flex-col gap-3 sm:flex-row">
+          <div className="relative mt-2 flex flex-col gap-3 sm:flex-row">
             <Button as={Link} to="/create">
               <MonitorPlay className="h-4 w-4" /> Host a Quiz
             </Button>
@@ -243,10 +232,10 @@ export default function Landing() {
         </section>
       </main>
 
-      <footer className="relative border-t border-white/10 px-5 py-6 sm:px-8">
+      <footer className="relative z-10 border-t border-white/10 px-5 py-6 sm:px-8">
         <div className="mx-auto flex w-full max-w-6xl flex-col items-center justify-between gap-3 text-xs text-white/40 sm:flex-row">
           <span>QuizBlitz — real-time quizzes built with React, Socket.IO and Tailwind CSS.</span>
-          <span className="flex items-center gap-1.5">
+          <span className="flex items-center gap-1.5 font-mono uppercase tracking-[0.14em]">
             <span className="h-1.5 w-1.5 rounded-full bg-answer-green" /> Synced live
           </span>
         </div>
