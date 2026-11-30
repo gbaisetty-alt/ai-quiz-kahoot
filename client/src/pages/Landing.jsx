@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import Brand from '../components/Brand.jsx';
 import Button from '../components/Button.jsx';
+import HandHolo from '../components/HandHolo.jsx';
 import Hologram from '../components/Hologram.jsx';
 import Shape from '../components/Shape.jsx';
 import { usePointerParallax } from '../lib/usePointerParallax.js';
@@ -182,6 +183,8 @@ export default function Landing() {
 
           <Hologram x={pointer.x} y={pointer.y} active={pointer.active} />
         </section>
+
+        <HandHolo />
 
         <section className="mt-20 grid gap-4 sm:grid-cols-3 sm:gap-5">
           {STEPS.map((step, i) => (

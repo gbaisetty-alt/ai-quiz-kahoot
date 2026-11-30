@@ -1,0 +1,399 @@
+import { useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
+import { Camera, CameraOff, Hand, Lock, Radar, ShieldCheck } from 'lucide-react';
+import Button from './Button.jsx';
+import holoHand from '../assets/holo-hand.webp';
+
+const WASM_ROOT = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm';
+const MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+const TIPS = [4, 8, 12, 16, 20];
+
+const HAND_CONNECTIONS = [
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  [5, 9], [9, 10], [10, 11], [11, 12],
+  [9, 13], [13, 14], [14, 15], [15, 16],
+  [13, 17], [17, 18], [18, 19], [19, 20],
+  [0, 17],
+];
+
+function drawHex(ctx, x, y, r, angle) {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i += 1) {
+    const a = angle + (Math.PI / 3) * i;
+    const px = x + Math.cos(a) * r;
+    const py = y + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+export default function HandHolo() {
+  const videoRef = useRef(null);
+  const canvasRef = useRef(null);
+  const landmarkerRef = useRef(null);
+  const streamRef = useRef(null);
+  const rafRef = useRef(0);
+  const [status, setStatus] = useState('idle');
+  const [message, setMessage] = useState('');
+  const [handsSeen, setHandsSeen] = useState(0);
+
+  const stop = () => {
+    cancelAnimationFrame(rafRef.current);
+    rafRef.current = 0;
+    const stream = streamRef.current;
+    if (stream) {
+      stream.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    const canvas = canvasRef.current;
+    if (canvas) {
+      canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+    }
+    setStatus('idle');
+    setMessage('');
+    setHandsSeen(0);
+  };
+
+  useEffect(() => () => {
+    cancelAnimationFrame(rafRef.current);
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    landmarkerRef.current?.close?.();
+  }, []);
+
+  async function start() {
+    if (status === 'loading' || status === 'live') return;
+    setStatus('loading');
+    setMessage('Warming up the hologram… the first run downloads a small model.');
+
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('This browser does not expose a camera. Try Chrome, Edge, or Safari over HTTPS.');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      const video = videoRef.current;
+      video.srcObject = stream;
+      await video.play();
+
+      if (!landmarkerRef.current) {
+        const { FilesetResolver, HandLandmarker } = await import('@mediapipe/tasks-vision');
+        const fileset = await FilesetResolver.forVisionTasks(WASM_ROOT);
+        const create = (delegate) =>
+          HandLandmarker.createFromOptions(fileset, {
+            baseOptions: { modelAssetPath: MODEL_URL, delegate },
+            runningMode: 'VIDEO',
+            numHands: 2,
+            minHandDetectionConfidence: 0.6,
+            minHandTrackingConfidence: 0.5,
+          });
+        landmarkerRef.current = await create('GPU').catch(() => create('CPU'));
+      }
+      setMessage('');
+      setStatus('live');
+      lastTimeRef.current = -1;
+      loop();
+    } catch (error) {
+      const stream = streamRef.current;
+      if (stream) {
+        stream.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+      setStatus('error');
+      if (error?.name === 'NotAllowedError' || error?.name === 'SecurityError') {
+        setMessage('Camera permission was blocked. Allow camera access for this site, then try again.');
+      } else if (error?.name === 'NotFoundError') {
+        setMessage('No camera was found on this device.');
+      } else {
+        setMessage(error?.message || 'Could not start the camera.');
+      }
+    }
+  }
+
+  const lastTimeRef = useRef(-1);
+
+  function loop() {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    const landmarker = landmarkerRef.current;
+    if (!video || !canvas || !landmarker) return;
+
+    if (video.readyState >= 2) {
+      let result = null;
+      if (lastTimeRef.current !== video.currentTime) {
+        lastTimeRef.current = video.currentTime;
+        try {
+          result = landmarker.detectForVideo(video, performance.now());
+        } catch {
+          result = null;
+        }
+      }
+      draw(canvas, video, result);
+      setHandsSeen(result?.landmarks?.length ?? 0);
+    }
+    rafRef.current = requestAnimationFrame(loop);
+  }
+
+  function draw(canvas, video, result) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (!w || !h) return;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const vw = video.videoWidth || 640;
+    const vh = video.videoHeight || 480;
+    const scale = Math.max(w / vw, h / vh);
+    const dw = vw * scale;
+    const dh = vh * scale;
+    const dx = (w - dw) / 2;
+    const dy = (h - dh) / 2;
+
+    ctx.save();
+    ctx.translate(w, 0);
+    ctx.scale(-1, 1);
+    ctx.filter = 'grayscale(0.9) brightness(0.75) contrast(1.15)';
+    ctx.drawImage(video, dx, dy, dw, dh);
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(4, 9, 28, 0.55)';
+    ctx.fillRect(0, 0, w, h);
+
+    const t = performance.now() / 1000;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.10)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 3; i += 1) {
+      drawHex(ctx, w * 0.16 + (i % 2) * 26, h * 0.22 + i * 52, 18 + i * 3, t * 0.2 + i);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    const landmarks = result?.landmarks ?? [];
+    const connList = HAND_CONNECTIONS;
+    ctx.lineCap = 'round';
+    landmarks.forEach((hand) => {
+      const pts = hand.map((lm) => ({
+        x: dx + (1 - lm.x) * dw,
+        y: dy + lm.y * dh,
+      }));
+
+      ctx.save();
+      ctx.beginPath();
+      [0, 5, 9, 13, 17].forEach((idx, i) => {
+        const p = pts[idx];
+        if (i === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      });
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.08)';
+      ctx.fill();
+      ctx.restore();
+
+      const connList = conns || HANDS_CONNECTIONS;
+      ctx.save();
+      ctx.shadowColor = 'rgba(34, 211, 238, 0.85)';
+      ctx.shadowBlur = 14;
+      ctx.strokeStyle = 'rgba(147, 232, 255, 0.95)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      connList.forEach(([a, b]) => {
+        const p1 = pts[a];
+        const p2 = pts[b];
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+      });
+      ctx.stroke();
+      ctx.restore();
+
+      pts.forEach((p, idx) => {
+        const tip = TIPS.includes(idx);
+        ctx.save();
+        ctx.shadowColor = 'rgba(34, 211, 238, 0.9)';
+        ctx.shadowBlur = tip ? 16 : 8;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, tip ? 3.6 : 2.4, 0, Math.PI * 2);
+        ctx.fillStyle = '#e8fbff';
+        ctx.fill();
+        if (tip) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 8 + Math.sin(t * 3 + idx) * 1.5, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+        ctx.restore();
+      });
+    });
+
+    if (!landmarks.length) {
+      const pulse = 0.55 + Math.sin(t * 2) * 0.2;
+      ctx.save();
+      ctx.font = '600 11px ui-monospace, SFMono-Regular, monospace';
+      ctx.fillStyle = `rgba(125, 211, 252, ${pulse})`;
+      ctx.textAlign = 'center';
+      ctx.fillText('SHOW YOUR HAND TO THE CAMERA', w / 2, h - 22);
+      ctx.restore();
+    }
+  }
+
+  return (
+    <section id="holo" className="mt-20 grid items-center gap-8 lg:mt-28 lg:grid-cols-[0.92fr_1.08fr]">
+      <motion.div
+        initial={{ opacity: 0, y: 24 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, margin: '-80px' }}
+        transition={{ duration: 0.6 }}
+      >
+        <p className="flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-cyan-200/80">
+          <Radar className="h-3.5 w-3.5" /> Holo-cam · try it
+        </p>
+        <h2 className="mt-3 font-display text-3xl font-black leading-tight sm:text-4xl">
+          Your hand is the controller.
+        </h2>
+        <p className="mt-3 max-w-md text-sm leading-relaxed text-white/60 sm:text-base">
+          Turn on the camera, hold up a hand, and a wireframe twin copies every finger in real
+          time. It is the same gesture the projector sees when you wave the class through a
+          question.
+        </p>
+        <ul className="mt-5 space-y-2 text-sm text-white/55">
+          <li className="flex items-center gap-2">
+            <Hand className="h-4 w-4 text-cyan-300" /> Tracks up to two hands at 21 points each
+          </li>
+          <li className="flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4 text-emerald-300" /> Runs on your device — video never leaves the browser
+          </li>
+          <li className="flex items-center gap-2">
+            <Lock className="h-4 w-4 text-violet-300" /> Off until you press the button
+          </li>
+        </ul>
+        <div className="mt-6 flex items-center gap-3">
+          {status === 'live' ? (
+            <Button variant="outline" onClick={stop}>
+              <CameraOff className="h-4 w-4" /> Stop camera
+            </Button>
+          ) : (
+            <Button onClick={start} loading={status === 'loading'} disabled={status === 'loading'}>
+              {status !== 'loading' && <Camera className="h-4 w-4" />}
+              {status === 'error' ? 'Try again' : 'Enable holo-cam'}
+            </Button>
+          )}
+          <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/35">
+            {status === 'live' ? `${handsSeen} hand${handsSeen === 1 ? '' : 's'} tracked` : 'no camera data sent anywhere'}
+          </span>
+        </div>
+        {message && (
+          <p
+            role={status === 'error' ? 'alert' : 'status'}
+            className={`mt-3 max-w-md text-xs leading-relaxed ${
+              status === 'error' ? 'text-[#ffb3c1]' : 'text-cyan-200/70'
+            }`}
+          >
+            {message}
+          </p>
+        )}
+      </motion.div>
+
+      <motion.div
+        initial={{ opacity: 0, y: 30 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, margin: '-80px' }}
+        transition={{ duration: 0.7, delay: 0.1 }}
+        className="relative"
+      >
+        <div className="pointer-events-none absolute -inset-8 rounded-[3rem] bg-[conic-gradient(from_200deg,rgba(34,211,238,0.18),rgba(139,92,246,0.2),transparent_70%)] blur-3xl" aria-hidden="true" />
+        <div className="relative rounded-[2rem] bg-[linear-gradient(150deg,rgba(34,211,238,0.6),rgba(139,92,246,0.45)_50%,rgba(255,204,0,0.3))] p-px shadow-[0_40px_120px_-50px_rgba(34,211,238,0.5)]">
+          <div className="relative aspect-[4/3] overflow-hidden rounded-[calc(2rem-1px)] bg-[#040918] sm:aspect-[16/11]">
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              autoPlay
+              className="absolute h-px w-px opacity-0"
+              aria-hidden="true"
+            />
+            <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
+
+            {status !== 'live' && (
+              <div className="absolute inset-0 grid place-items-center p-6">
+                <div className="flex flex-col items-center text-center">
+                  <div className="relative">
+                    <div
+                      className="absolute inset-x-4 bottom-4 top-10 rounded-full bg-cyan-400/25 blur-2xl"
+                      aria-hidden="true"
+                    />
+                    <img
+                      src={holoHand}
+                      alt=""
+                      draggable={false}
+                      className={`relative h-40 w-auto select-none mix-blend-screen drop-shadow-[0_0_28px_rgba(34,211,238,0.45)] sm:h-52 ${
+                        status === 'loading'
+                          ? 'opacity-40'
+                          : 'animate-float-slow [animation-duration:8s]'
+                      }`}
+                    />
+                  </div>
+                  <p className="mt-2 font-mono text-[11px] uppercase tracking-[0.2em] text-cyan-200/70">
+                    {status === 'loading' ? 'Loading tracking model…' : 'Camera offline'}
+                  </p>
+                  <p className="mx-auto mt-2 max-w-[260px] text-xs leading-relaxed text-white/45">
+                    {status === 'loading'
+                      ? 'First run fetches a ~8 MB model. It stays cached for next time.'
+                      : 'Press Enable holo-cam and allow access to see your wireframe hand.'}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div
+              className="pointer-events-none absolute inset-0 opacity-40"
+              style={{
+                backgroundImage:
+                  'repeating-linear-gradient(0deg, rgba(125,211,252,0.06) 0px, rgba(125,211,252,0.06) 1px, transparent 1px, transparent 4px)',
+              }}
+              aria-hidden="true"
+            />
+            <div
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background:
+                  'radial-gradient(ellipse at 50% 120%, rgba(34,211,238,0.14), transparent 60%)',
+              }}
+              aria-hidden="true"
+            />
+
+            <div className="pointer-events-none absolute inset-3" aria-hidden="true">
+              <span className="absolute left-0 top-0 h-5 w-5 rounded-tl-md border-l-2 border-t-2 border-cyan-300/50" />
+              <span className="absolute right-0 top-0 h-5 w-5 rounded-tr-md border-r-2 border-t-2 border-cyan-300/50" />
+              <span className="absolute bottom-0 left-0 h-5 w-5 rounded-bl-md border-b-2 border-l-2 border-cyan-300/50" />
+              <span className="absolute bottom-0 right-0 h-5 w-5 rounded-br-md border-b-2 border-r-2 border-cyan-300/50" />
+            </div>
+
+            <div className="pointer-events-none absolute left-4 top-4 flex items-center gap-2 rounded-full bg-black/40 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.2em] text-cyan-200/80 ring-1 ring-inset ring-cyan-300/25 backdrop-blur">
+              <span className={`h-1.5 w-1.5 rounded-full ${status === 'live' ? 'animate-pulse bg-emerald-400' : 'bg-white/30'}`} />
+              {status === 'live' ? 'live mesh' : 'standby'}
+            </div>
+            <div className="pointer-events-none absolute right-4 top-4 rounded-full bg-black/40 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.2em] text-white/45 ring-1 ring-inset ring-white/15 backdrop-blur">
+              21 pts / hand
+            </div>
+          </div>
+        </div>
+      </motion.div>
+    </section>
+  );
+}
