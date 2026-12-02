@@ -44,6 +44,7 @@ function handMetrics(landmarks) {
     pinch: clamp(1 - pinchDist / 1.1, 0, 1),
     curls,
     thumb,
+    tip: { x: clamp(pts[8].x, 0, 1), y: clamp(pts[8].y, 0, 1) },
   };
 }
 
@@ -81,9 +82,22 @@ export default function HandHolo() {
   const streamRef = useRef(null);
   const rafRef = useRef(0);
   const robotRef = useRef(null);
+  const panelRef = useRef(null);
+  const robotWrapRef = useRef(null);
+  const posRef = useRef({ x: 0, y: 0, init: false });
   const [status, setStatus] = useState('idle');
   const [message, setMessage] = useState('');
   const [handsSeen, setHandsSeen] = useState(0);
+
+  const placeRobotHome = () => {
+    const panel = panelRef.current;
+    const wrap = robotWrapRef.current;
+    if (!panel || !wrap) return;
+    const x = Math.max(0, panel.clientWidth - wrap.offsetWidth - 10);
+    const y = Math.max(0, panel.clientHeight - wrap.offsetHeight - 10);
+    posRef.current = { x, y, init: true };
+    wrap.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+  };
 
   const stop = () => {
     cancelAnimationFrame(rafRef.current);
@@ -106,12 +120,20 @@ export default function HandHolo() {
     setMessage('');
     setHandsSeen(0);
     robotRef.current?.update(null);
+    placeRobotHome();
   };
 
   useEffect(() => () => {
     cancelAnimationFrame(rafRef.current);
     streamRef.current?.getTracks().forEach((track) => track.stop());
     landmarkerRef.current?.close?.();
+  }, []);
+
+  useEffect(() => {
+    placeRobotHome();
+    const onResize = () => placeRobotHome();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
   }, []);
 
   async function start() {
@@ -240,6 +262,30 @@ export default function HandHolo() {
         metricsRef.current = primary ? handMetrics(primary) : null;
         robotRef.current?.update(metricsRef.current);
         setHandsSeen(result?.landmarks?.length ?? 0);
+      }
+
+      const panel = panelRef.current;
+      const wrap = robotWrapRef.current;
+      if (panel && wrap) {
+        const maxX = Math.max(0, panel.clientWidth - wrap.offsetWidth - 8);
+        const maxY = Math.max(0, panel.clientHeight - wrap.offsetHeight - 8);
+        const metrics = metricsRef.current;
+        let targetX = maxX;
+        let targetY = maxY;
+        if (metrics?.tip) {
+          targetX = clamp(metrics.tip.x * panel.clientWidth - wrap.offsetWidth / 2, 0, maxX);
+          targetY = clamp(metrics.tip.y * panel.clientHeight - wrap.offsetHeight * 0.16, 0, maxY);
+        }
+        const pos = posRef.current;
+        if (!pos.init) {
+          pos.x = targetX;
+          pos.y = targetY;
+          pos.init = true;
+        } else {
+          pos.x += (targetX - pos.x) * 0.2;
+          pos.y += (targetY - pos.y) * 0.2;
+        }
+        wrap.style.transform = `translate(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px)`;
       }
       draw(canvas, video, result);
     } catch (error) {
@@ -385,7 +431,7 @@ export default function HandHolo() {
             <ShieldCheck className="h-4 w-4 text-emerald-300" /> Runs on your device — video never leaves the browser
           </li>
           <li className="flex items-center gap-2">
-            <Bot className="h-4 w-4 text-cyan-300" /> BOLT reads your fingers — each one bends its arms and hands
+            <Bot className="h-4 w-4 text-cyan-300" /> Drag BOLT with your index finger — your other fingers work its arms like a puppet
           </li>
           <li className="flex items-center gap-2">
             <Lock className="h-4 w-4 text-violet-300" /> Off until you press the button
@@ -427,7 +473,10 @@ export default function HandHolo() {
       >
         <div className="pointer-events-none absolute -inset-8 rounded-[3rem] bg-[conic-gradient(from_200deg,rgba(34,211,238,0.18),rgba(139,92,246,0.2),transparent_70%)] blur-3xl" aria-hidden="true" />
         <div className="relative rounded-[2rem] bg-[linear-gradient(150deg,rgba(34,211,238,0.6),rgba(139,92,246,0.45)_50%,rgba(255,204,0,0.3))] p-px shadow-[0_40px_120px_-50px_rgba(34,211,238,0.5)]">
-          <div className="relative aspect-[4/3] overflow-hidden rounded-[calc(2rem-1px)] bg-[#040918] sm:aspect-[16/11]">
+          <div
+            ref={panelRef}
+            className="relative aspect-[4/3] overflow-hidden rounded-[calc(2rem-1px)] bg-[#040918] sm:aspect-[16/11]"
+          >
             <video
               ref={videoRef}
               playsInline
@@ -486,11 +535,16 @@ export default function HandHolo() {
               aria-hidden="true"
             />
 
-            <div className="pointer-events-none absolute bottom-2 right-2 flex flex-col items-end">
-              <HoloRobot ref={robotRef} className="h-28 w-auto drop-shadow-[0_0_18px_rgba(34,211,238,0.35)] sm:h-36" />
-              <span className="mt-0.5 rounded-full bg-black/40 px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.18em] text-cyan-200/70 ring-1 ring-inset ring-cyan-300/20 backdrop-blur">
-                BOLT · hand-linked
-              </span>
+            <div className="pointer-events-none absolute inset-0">
+              <div
+                ref={robotWrapRef}
+                className="absolute left-0 top-0 flex flex-col items-end will-change-transform"
+              >
+                <HoloRobot ref={robotRef} className="h-32 w-auto drop-shadow-[0_0_18px_rgba(34,211,238,0.35)] sm:h-40" />
+                <span className="mt-0.5 rounded-full bg-black/40 px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.18em] text-cyan-200/70 ring-1 ring-inset ring-cyan-300/20 backdrop-blur">
+                  BOLT · hand-linked
+                </span>
+              </div>
             </div>
 
             <div className="pointer-events-none absolute inset-3" aria-hidden="true">

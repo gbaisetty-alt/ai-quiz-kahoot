@@ -24,15 +24,14 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
     const s = stateRef.current;
     const t = performance.now() / 1000;
     const idle = s.active ? 0 : 1;
-    const idleLean = Math.sin(t * 0.9) * 7 * idle;
-    const idleBob = Math.sin(t * 1.2) * 5 * idle;
-    const dx = s.x * 92;
-    const dy = s.y * 34 + idleBob;
+    const idleLean = Math.sin(t * 0.9) * 6 * idle;
+    const swayX = Math.sin(t * 1.1) * 2.4 * idle;
+    const swayY = Math.sin(t * 1.3) * 2.2 * idle;
     const lean = s.lean * 32 + idleLean;
 
     bodyRef.current?.setAttribute(
       'transform',
-      `translate(${dx.toFixed(2)} ${dy.toFixed(2)}) rotate(${lean.toFixed(2)} 100 214)`,
+      `translate(${swayX.toFixed(2)} ${swayY.toFixed(2)}) rotate(${lean.toFixed(2)} 100 214)`,
     );
     headRef.current?.setAttribute('transform', `rotate(${(-lean * 0.4).toFixed(2)} 100 104)`);
 
