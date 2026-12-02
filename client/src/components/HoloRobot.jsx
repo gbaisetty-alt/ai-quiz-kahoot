@@ -20,9 +20,9 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
     const idle = s.active ? 0 : 1;
     const idleLean = Math.sin(t * 0.9) * 7 * idle;
     const idleBob = Math.sin(t * 1.2) * 5 * idle;
-    const dx = s.x * 72;
-    const dy = s.y * 26 + idleBob;
-    const lean = s.lean * 26 + idleLean;
+    const dx = s.x * 92;
+    const dy = s.y * 34 + idleBob;
+    const lean = s.lean * 32 + idleLean;
 
     bodyRef.current?.setAttribute(
       'transform',
