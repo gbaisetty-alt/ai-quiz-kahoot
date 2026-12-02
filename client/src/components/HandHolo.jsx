@@ -33,17 +33,17 @@ function handMetrics(landmarks) {
   const scale = Math.hypot(mid.x - wrist.x, mid.y - wrist.y) || 0.05;
 
   const reach = (i) => Math.hypot(pts[i].x - wrist.x, pts[i].y - wrist.y) / scale;
-  const fingers = [8, 12, 16, 20].map((i) => clamp((reach(i) - 1.3) / 1.0, 0, 1));
-  const thumb = clamp((reach(4) - 0.8) / 1.0, 0, 1);
-  const spread = fingers.reduce((a, b) => a + b, 0);
+  const curls = [8, 12, 16, 20].map((i) => 1 - clamp((reach(i) - 1.15) / 1.15, 0, 1));
+  const thumb = 1 - clamp((reach(4) - 0.9) / 0.9, 0, 1);
   const pinchDist = Math.hypot(pts[4].x - pts[8].x, pts[4].y - pts[8].y) / scale;
 
   return {
     x: clamp((palm.x - 0.5) * 2.2, -1, 1),
     y: clamp((palm.y - 0.5) * 2.2, -1, 1),
     lean: clamp(Math.atan2(mid.x - wrist.x, wrist.y - mid.y) / (Math.PI / 3), -1, 1),
-    extend: (spread + thumb) / 5,
     pinch: clamp(1 - pinchDist / 1.1, 0, 1),
+    curls,
+    thumb,
   };
 }
 
@@ -385,7 +385,7 @@ export default function HandHolo() {
             <ShieldCheck className="h-4 w-4 text-emerald-300" /> Runs on your device — video never leaves the browser
           </li>
           <li className="flex items-center gap-2">
-            <Bot className="h-4 w-4 text-cyan-300" /> BOLT the robot copies your hand — lean, reach, pinch
+            <Bot className="h-4 w-4 text-cyan-300" /> BOLT reads your fingers — each one bends its arms and hands
           </li>
           <li className="flex items-center gap-2">
             <Lock className="h-4 w-4 text-violet-300" /> Off until you press the button

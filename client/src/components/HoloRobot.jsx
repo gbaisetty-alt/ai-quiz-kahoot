@@ -9,9 +9,15 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
   const armRRef = useRef(null);
   const eyesRef = useRef(null);
   const antennaRef = useRef(null);
+  const handLRef = useRef(null);
+  const handRRef = useRef(null);
+  const thumbLRef = useRef(null);
+  const thumbRRef = useRef(null);
   const stateRef = useRef({
-    x: 0, y: 0, lean: 0, extend: 0, pinch: 0, active: false,
-    tx: 0, ty: 0, tLean: 0, tExtend: 0, tPinch: 0,
+    x: 0, y: 0, lean: 0, pinch: 0, active: false,
+    curls: [0, 0, 0, 0], thumb: 0,
+    tx: 0, ty: 0, tLean: 0, tPinch: 0,
+    tCurls: [0, 0, 0, 0], tThumb: 0,
   });
 
   function apply() {
@@ -30,9 +36,25 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
     );
     headRef.current?.setAttribute('transform', `rotate(${(-lean * 0.4).toFixed(2)} 100 104)`);
 
-    const raise = 6 + s.extend * 64;
-    armLRef.current?.setAttribute('transform', `rotate(${raise.toFixed(2)} 66 142)`);
-    armRRef.current?.setAttribute('transform', `rotate(${(-raise).toFixed(2)} 134 142)`);
+    const openL = 1 - (s.curls[0] + s.curls[1]) / 2;
+    const openR = 1 - (s.curls[2] + s.curls[3]) / 2;
+    armLRef.current?.setAttribute('transform', `rotate(${(8 + openL * 72).toFixed(2)} 66 142)`);
+    armRRef.current?.setAttribute('transform', `rotate(${(-(8 + openR * 72)).toFixed(2)} 134 142)`);
+
+    const leftCurls = [s.curls[0], s.curls[1], s.curls[2]];
+    const rightCurls = [s.curls[1], s.curls[2], s.curls[3]];
+    if (handLRef.current) {
+      [...handLRef.current.children].forEach((finger, i) => {
+        finger.setAttribute('transform', `rotate(${(leftCurls[i] * 58).toFixed(2)} ${61 + i * 5} 190)`);
+      });
+    }
+    if (handRRef.current) {
+      [...handRRef.current.children].forEach((finger, i) => {
+        finger.setAttribute('transform', `rotate(${(-rightCurls[i] * 58).toFixed(2)} ${131 + i * 5} 190)`);
+      });
+    }
+    thumbLRef.current?.setAttribute('transform', `rotate(${(s.thumb * 40).toFixed(2)} 60 188.5)`);
+    thumbRRef.current?.setAttribute('transform', `rotate(${(-s.thumb * 40).toFixed(2)} 140 188.5)`);
 
     const blink = 1 - Math.min(1, s.pinch) * 0.85;
     eyesRef.current?.setAttribute(
@@ -56,15 +78,17 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
         s.tx = metrics.x;
         s.ty = metrics.y;
         s.tLean = metrics.lean;
-        s.tExtend = metrics.extend;
         s.tPinch = metrics.pinch;
+        s.tCurls = metrics.curls ?? [0, 0, 0, 0];
+        s.tThumb = metrics.thumb ?? 0;
       } else {
         s.active = false;
         s.tx = 0;
         s.ty = 0;
         s.tLean = 0;
-        s.tExtend = 0;
         s.tPinch = 0;
+        s.tCurls = [0, 0, 0, 0];
+        s.tThumb = 0;
       }
     },
   }), []);
@@ -76,8 +100,11 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
       s.x = lerp(s.x, s.tx, 0.16);
       s.y = lerp(s.y, s.ty, 0.16);
       s.lean = lerp(s.lean, s.tLean, 0.12);
-      s.extend = lerp(s.extend, s.tExtend, 0.18);
       s.pinch = lerp(s.pinch, s.tPinch, 0.2);
+      for (let i = 0; i < 4; i += 1) {
+        s.curls[i] = lerp(s.curls[i], s.tCurls[i], 0.2);
+      }
+      s.thumb = lerp(s.thumb, s.tThumb, 0.2);
       apply();
       raf = requestAnimationFrame(step);
     };
@@ -134,12 +161,22 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
           <g ref={armLRef}>
             <rect x="60" y="140" width="11" height="42" rx="5.5" fill="url(#bolt-body)" stroke="rgba(56,189,248,0.55)" strokeWidth="1.4" />
             <circle cx="65.5" cy="186" r="6.5" fill="#0a1c2e" stroke="#7dd3fc" strokeWidth="1.6" />
-            <path d="M62 191 L60 197 M69 191 L71 197" stroke="#7dd3fc" strokeWidth="1.6" strokeLinecap="round" />
+            <g ref={handLRef}>
+              <rect x="59.5" y="189" width="3" height="10" rx="1.5" fill="#7dd3fc" opacity="0.9" />
+              <rect x="64.5" y="189" width="3" height="10" rx="1.5" fill="#7dd3fc" opacity="0.9" />
+              <rect x="69.5" y="189" width="3" height="10" rx="1.5" fill="#7dd3fc" opacity="0.9" />
+            </g>
+            <line ref={thumbLRef} x1="60" y1="188.5" x2="56" y2="193.5" stroke="#7dd3fc" strokeWidth="2" strokeLinecap="round" />
           </g>
           <g ref={armRRef}>
             <rect x="129" y="140" width="11" height="42" rx="5.5" fill="url(#bolt-body)" stroke="rgba(56,189,248,0.55)" strokeWidth="1.4" />
             <circle cx="134.5" cy="186" r="6.5" fill="#0a1c2e" stroke="#7dd3fc" strokeWidth="1.6" />
-            <path d="M131 191 L129 197 M138 191 L140 197" stroke="#7dd3fc" strokeWidth="1.6" strokeLinecap="round" />
+            <g ref={handRRef}>
+              <rect x="129.5" y="189" width="3" height="10" rx="1.5" fill="#7dd3fc" opacity="0.9" />
+              <rect x="134.5" y="189" width="3" height="10" rx="1.5" fill="#7dd3fc" opacity="0.9" />
+              <rect x="139.5" y="189" width="3" height="10" rx="1.5" fill="#7dd3fc" opacity="0.9" />
+            </g>
+            <line ref={thumbRRef} x1="140" y1="188.5" x2="144" y2="193.5" stroke="#7dd3fc" strokeWidth="2" strokeLinecap="round" />
           </g>
 
           <g ref={headRef}>
