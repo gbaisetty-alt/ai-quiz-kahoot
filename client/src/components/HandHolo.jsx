@@ -11,6 +11,14 @@ const MODEL_URL =
 
 const TIPS = [4, 8, 12, 16, 20];
 
+const landmarkerOptions = (delegate) => ({
+  baseOptions: { modelAssetPath: MODEL_URL, delegate },
+  runningMode: 'VIDEO',
+  numHands: 2,
+  minHandDetectionConfidence: 0.6,
+  minHandTrackingConfidence: 0.5,
+});
+
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 
 function handMetrics(landmarks) {
@@ -64,6 +72,12 @@ export default function HandHolo() {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const landmarkerRef = useRef(null);
+  const filesetRef = useRef(null);
+  const delegateRef = useRef(null);
+  const detectErrorsRef = useRef(0);
+  const rebuildingRef = useRef(false);
+  const warnedRef = useRef(false);
+  const watchRef = useRef({ time: -1, stalledSince: 0, lastKick: 0 });
   const streamRef = useRef(null);
   const rafRef = useRef(0);
   const robotRef = useRef(null);
@@ -86,6 +100,8 @@ export default function HandHolo() {
     if (canvas) {
       canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
     }
+    watchRef.current = { time: -1, stalledSince: 0, lastKick: 0 };
+    metricsRef.current = null;
     setStatus('idle');
     setMessage('');
     setHandsSeen(0);
@@ -101,7 +117,7 @@ export default function HandHolo() {
   async function start() {
     if (status === 'loading' || status === 'live') return;
     setStatus('loading');
-    setMessage('Warming up the hologram… the first run downloads a small model.');
+    setMessage('Starting the camera…');
 
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -115,25 +131,6 @@ export default function HandHolo() {
       const video = videoRef.current;
       video.srcObject = stream;
       await video.play();
-
-      if (!landmarkerRef.current) {
-        const { FilesetResolver, HandLandmarker } = await import('@mediapipe/tasks-vision');
-        const fileset = await FilesetResolver.forVisionTasks(WASM_ROOT);
-        const create = (delegate) =>
-          HandLandmarker.createFromOptions(fileset, {
-            baseOptions: { modelAssetPath: MODEL_URL, delegate },
-            runningMode: 'VIDEO',
-            numHands: 2,
-            minHandDetectionConfidence: 0.6,
-            minHandTrackingConfidence: 0.5,
-          });
-        landmarkerRef.current = await create('GPU').catch(() => create('CPU'));
-      }
-      setMessage('');
-      setStatus('live');
-      lastTimeRef.current = -1;
-      metricsRef.current = null;
-      loop();
     } catch (error) {
       const stream = streamRef.current;
       if (stream) {
@@ -148,6 +145,54 @@ export default function HandHolo() {
       } else {
         setMessage(error?.message || 'Could not start the camera.');
       }
+      return;
+    }
+
+    lastTimeRef.current = -1;
+    metricsRef.current = null;
+    watchRef.current = { time: -1, stalledSince: 0, lastKick: 0 };
+    setStatus('live');
+    loop();
+
+    if (landmarkerRef.current) {
+      setMessage('');
+      return;
+    }
+
+    setMessage('Camera is on. Loading the hand-tracking model — the first run fetches about 8 MB and caches it.');
+    try {
+      const { FilesetResolver, HandLandmarker } = await import('@mediapipe/tasks-vision');
+      const fileset = await FilesetResolver.forVisionTasks(WASM_ROOT);
+      filesetRef.current = fileset;
+      try {
+        landmarkerRef.current = await HandLandmarker.createFromOptions(fileset, landmarkerOptions('GPU'));
+        delegateRef.current = 'GPU';
+      } catch {
+        landmarkerRef.current = await HandLandmarker.createFromOptions(fileset, landmarkerOptions('CPU'));
+        delegateRef.current = 'CPU';
+      }
+      setMessage('');
+    } catch (error) {
+      console.warn('Holo-cam model load failed', error);
+      setMessage('Hand tracking could not load — check your connection and press Try again. The camera preview still works.');
+    }
+  }
+
+  async function rebuildLandmarker() {
+    const fileset = filesetRef.current;
+    if (!fileset || rebuildingRef.current) return;
+    rebuildingRef.current = true;
+    try {
+      const { HandLandmarker } = await import('@mediapipe/tasks-vision');
+      const next = await HandLandmarker.createFromOptions(fileset, landmarkerOptions('CPU'));
+      landmarkerRef.current?.close?.();
+      landmarkerRef.current = next;
+      delegateRef.current = 'CPU';
+      detectErrorsRef.current = 0;
+    } catch {
+      // keep the existing landmarker and try again later
+    } finally {
+      rebuildingRef.current = false;
     }
   }
 
@@ -155,30 +200,54 @@ export default function HandHolo() {
   const metricsRef = useRef(null);
 
   function loop() {
+    rafRef.current = requestAnimationFrame(loop);
     const video = videoRef.current;
     const canvas = canvasRef.current;
-    const landmarker = landmarkerRef.current;
-    if (!video || !canvas || !landmarker) return;
+    if (!video || !canvas || !video.srcObject) return;
 
-    if (video.readyState >= 2) {
-      let result = null;
-      if (lastTimeRef.current !== video.currentTime) {
-        lastTimeRef.current = video.currentTime;
-        try {
-          result = landmarker.detectForVideo(video, performance.now());
-        } catch {
-          result = null;
+    try {
+      if (video.readyState < 2) return;
+
+      const watch = watchRef.current;
+      const now = performance.now();
+      if (watch.time !== video.currentTime) {
+        watch.time = video.currentTime;
+        watch.stalledSince = 0;
+      } else if (watch.time >= 0) {
+        if (!watch.stalledSince) watch.stalledSince = now;
+        else if (now - watch.stalledSince > 2500 && now - watch.lastKick > 2500) {
+          watch.lastKick = now;
+          video.play().catch(() => {});
         }
       }
-      if (result) {
-        const primary = result.landmarks?.[0];
+
+      if (video.currentTime === lastTimeRef.current) return;
+      lastTimeRef.current = video.currentTime;
+
+      const landmarker = landmarkerRef.current;
+      let result = null;
+      if (landmarker) {
+        try {
+          result = landmarker.detectForVideo(video, now);
+          detectErrorsRef.current = 0;
+        } catch {
+          detectErrorsRef.current += 1;
+          if (detectErrorsRef.current >= 4 && delegateRef.current === 'GPU') {
+            rebuildLandmarker();
+          }
+        }
+        const primary = result?.landmarks?.[0];
         metricsRef.current = primary ? handMetrics(primary) : null;
+        robotRef.current?.update(metricsRef.current);
+        setHandsSeen(result?.landmarks?.length ?? 0);
       }
-      robotRef.current?.update(metricsRef.current);
       draw(canvas, video, result);
-      setHandsSeen(result?.landmarks?.length ?? 0);
+    } catch (error) {
+      if (!warnedRef.current) {
+        warnedRef.current = true;
+        console.warn('Holo-cam frame error', error);
+      }
     }
-    rafRef.current = requestAnimationFrame(loop);
   }
 
   function draw(canvas, video, result) {
@@ -243,7 +312,6 @@ export default function HandHolo() {
       ctx.fill();
       ctx.restore();
 
-      const connList = conns || HANDS_CONNECTIONS;
       ctx.save();
       ctx.shadowColor = 'rgba(34, 211, 238, 0.85)';
       ctx.shadowBlur = 14;
@@ -365,7 +433,7 @@ export default function HandHolo() {
               playsInline
               muted
               autoPlay
-              className="absolute h-px w-px opacity-0"
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-0"
               aria-hidden="true"
             />
             <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
@@ -390,11 +458,11 @@ export default function HandHolo() {
                     />
                   </div>
                   <p className="mt-2 font-mono text-[11px] uppercase tracking-[0.2em] text-cyan-200/70">
-                    {status === 'loading' ? 'Loading tracking model…' : 'Camera offline'}
+                    {status === 'loading' ? 'Starting camera…' : 'Camera offline'}
                   </p>
                   <p className="mx-auto mt-2 max-w-[260px] text-xs leading-relaxed text-white/45">
                     {status === 'loading'
-                      ? 'First run fetches a ~8 MB model. It stays cached for next time.'
+                      ? 'Allow camera access when your browser asks.'
                       : 'Press Enable holo-cam and allow access to see your wireframe hand.'}
                   </p>
                 </div>
