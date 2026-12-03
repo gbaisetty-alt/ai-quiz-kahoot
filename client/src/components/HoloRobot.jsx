@@ -1,6 +1,13 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 
 const lerp = (a, b, t) => a + (b - a) * t;
+const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+const wrapAngle = (a) => {
+  let out = a;
+  while (out > Math.PI) out -= Math.PI * 2;
+  while (out < -Math.PI) out += Math.PI * 2;
+  return out;
+};
 
 const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
   const bodyRef = useRef(null);
@@ -9,6 +16,7 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
   const armRRef = useRef(null);
   const eyesRef = useRef(null);
   const antennaRef = useRef(null);
+  const baseRef = useRef(null);
   const handLRef = useRef(null);
   const handRRef = useRef(null);
   const thumbLRef = useRef(null);
@@ -18,27 +26,44 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
     curls: [0, 0, 0, 0], thumb: 0,
     tx: 0, ty: 0, tLean: 0, tPinch: 0,
     tCurls: [0, 0, 0, 0], tThumb: 0,
+    tRoll: 0, roll: 0, rollAcc: 0, havePrev: false, lastX: 0,
+    tEnergy: 0, energy: 0,
+    bob: 0, bobVel: 0, turn: 0, act: 0, beat: 0,
   });
 
   function apply() {
     const s = stateRef.current;
     const t = performance.now() / 1000;
-    const idle = s.active ? 0 : 1;
+    const idle = 1 - s.act;
+    const beat = s.beat;
+
     const idleLean = Math.sin(t * 0.9) * 6 * idle;
     const swayX = Math.sin(t * 1.1) * 2.4 * idle;
     const swayY = Math.sin(t * 1.3) * 2.2 * idle;
-    const lean = s.lean * 32 + idleLean;
+    const danceSway = Math.sin(beat * 0.5) * (3 + s.energy * 6);
+    const hop = Math.abs(Math.sin(beat)) * (2.5 + s.energy * 10);
+    const lean = s.lean * 32 + idleLean + Math.sin(beat * 2) * (1.5 + s.energy * 3);
+
+    const turn = s.turn;
+    const spinScale = Math.max(0.32, Math.abs(Math.cos(turn)));
+    const skew = Math.sin(turn) * 4;
 
     bodyRef.current?.setAttribute(
       'transform',
-      `translate(${swayX.toFixed(2)} ${swayY.toFixed(2)}) rotate(${lean.toFixed(2)} 100 214)`,
+      `translate(${(swayX + danceSway).toFixed(2)} ${(swayY - s.bob - hop).toFixed(2)}) ` +
+        `rotate(${lean.toFixed(2)} 100 214) ` +
+        `translate(100 214) scale(${spinScale.toFixed(3)} 1) skewY(${skew.toFixed(2)}) translate(-100 -214)`,
     );
-    headRef.current?.setAttribute('transform', `rotate(${(-lean * 0.4).toFixed(2)} 100 104)`);
+
+    const nod = Math.sin(beat * 2) * (1.6 + s.energy * 4) * (0.35 + idle * 0.65);
+    headRef.current?.setAttribute('transform', `rotate(${(-lean * 0.4 + nod).toFixed(2)} 100 104)`);
 
     const openL = 1 - (s.curls[0] + s.curls[1]) / 2;
     const openR = 1 - (s.curls[2] + s.curls[3]) / 2;
-    armLRef.current?.setAttribute('transform', `rotate(${(8 + openL * 72).toFixed(2)} 66 142)`);
-    armRRef.current?.setAttribute('transform', `rotate(${(-(8 + openR * 72)).toFixed(2)} 134 142)`);
+    const swing = Math.sin(beat) * (idle * 10 + s.energy * 18);
+    const flare = Math.abs(Math.sin(beat + 1.1)) * s.energy * 16;
+    armLRef.current?.setAttribute('transform', `rotate(${(8 + openL * 72 + swing + flare).toFixed(2)} 66 142)`);
+    armRRef.current?.setAttribute('transform', `rotate(${(-(8 + openR * 72) - swing - flare).toFixed(2)} 134 142)`);
 
     const leftCurls = [s.curls[0], s.curls[1], s.curls[2]];
     const rightCurls = [s.curls[1], s.curls[2], s.curls[3]];
@@ -56,16 +81,19 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
     thumbRRef.current?.setAttribute('transform', `rotate(${(-s.thumb * 40).toFixed(2)} 140 188.5)`);
 
     const blink = 1 - Math.min(1, s.pinch) * 0.85;
+    const widen = 1 + s.energy * 0.12;
     eyesRef.current?.setAttribute(
       'transform',
-      `translate(100 84) scale(1 ${blink.toFixed(3)}) translate(-100 -84)`,
+      `translate(100 84) scale(${widen.toFixed(3)} ${blink.toFixed(3)}) translate(-100 -84)`,
     );
     if (antennaRef.current) {
-      antennaRef.current.setAttribute('opacity', (0.55 + Math.sin(t * 3.2) * 0.35).toFixed(2));
-      antennaRef.current.setAttribute(
-        'fill',
-        s.active ? '#67e8f9' : '#ffcc00',
-      );
+      antennaRef.current.setAttribute('opacity', (0.55 + Math.sin(t * (3.2 + s.energy * 4)) * 0.35).toFixed(2));
+      antennaRef.current.setAttribute('fill', s.active ? '#67e8f9' : '#ffcc00');
+    }
+    if (baseRef.current) {
+      const pulse = 1 + Math.sin(beat) * 0.1 + s.energy * 0.22;
+      baseRef.current.setAttribute('rx', (58 * pulse).toFixed(1));
+      baseRef.current.setAttribute('opacity', (0.75 + Math.sin(beat) * 0.2).toFixed(2));
     }
   }
 
@@ -74,36 +102,66 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
       const s = stateRef.current;
       if (metrics) {
         s.active = true;
+        const dRoll = wrapAngle((metrics.roll ?? 0) - s.tRoll);
+        const prevY = s.ty;
         s.tx = metrics.x;
         s.ty = metrics.y;
         s.tLean = metrics.lean;
         s.tPinch = metrics.pinch;
         s.tCurls = metrics.curls ?? [0, 0, 0, 0];
         s.tThumb = metrics.thumb ?? 0;
+        s.tRoll = metrics.roll ?? 0;
+        if (s.havePrev) {
+          if (Math.abs(dRoll) > 0.02) s.rollAcc += dRoll;
+          const dy = s.ty - prevY;
+          const dx = s.tx - s.lastX;
+          s.bobVel += -dy * 220;
+          s.tEnergy = clamp(Math.abs(dRoll) * 2.4 + Math.hypot(dx, dy) * 3.2, 0, 1);
+        }
+        s.lastX = s.tx;
+        s.havePrev = true;
       } else {
         s.active = false;
+        s.havePrev = false;
         s.tx = 0;
         s.ty = 0;
         s.tLean = 0;
         s.tPinch = 0;
         s.tCurls = [0, 0, 0, 0];
         s.tThumb = 0;
+        s.tRoll = 0;
+        s.tEnergy = 0;
       }
     },
   }), []);
 
   useEffect(() => {
     let raf = 0;
-    const step = () => {
+    let prev = performance.now();
+    const step = (now) => {
       const s = stateRef.current;
-      s.x = lerp(s.x, s.tx, 0.16);
-      s.y = lerp(s.y, s.ty, 0.16);
-      s.lean = lerp(s.lean, s.tLean, 0.12);
-      s.pinch = lerp(s.pinch, s.tPinch, 0.2);
-      for (let i = 0; i < 4; i += 1) {
-        s.curls[i] = lerp(s.curls[i], s.tCurls[i], 0.2);
+      const dt = clamp((now - prev) / 1000, 0.001, 0.05);
+      prev = now;
+
+      s.act = lerp(s.act, s.active ? 1 : 0, Math.min(1, dt * 5));
+      s.roll = lerp(s.roll, s.tRoll, Math.min(1, dt * 12));
+      s.tEnergy = lerp(s.tEnergy, 0, Math.min(1, dt * 0.7));
+      s.energy = lerp(s.energy, s.tEnergy, Math.min(1, dt * 6));
+
+      s.bobVel += -s.bob * 30 * dt;
+      s.bobVel *= Math.pow(0.06, dt);
+      s.bob = clamp(s.bob + s.bobVel * dt, -30, 30);
+
+      if (s.active) {
+        s.turn = lerp(s.turn, -s.rollAcc, Math.min(1, dt * 6));
+      } else {
+        s.rollAcc = lerp(s.rollAcc, 0, Math.min(1, dt * 2));
+        const t = now / 1000;
+        const idleTurn = Math.sin(t * 0.55) * 0.42 + Math.sin(t * 0.23 + 1.3) * 0.3;
+        s.turn = lerp(s.turn, idleTurn, Math.min(1, dt * 2));
       }
-      s.thumb = lerp(s.thumb, s.tThumb, 0.2);
+
+      s.beat += dt * (1.5 + s.energy * 4.5 + (1 - s.act) * 0.9);
       apply();
       raf = requestAnimationFrame(step);
     };
@@ -141,7 +199,7 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
         </filter>
       </defs>
 
-      <ellipse cx="100" cy="228" rx="58" ry="12" fill="url(#bolt-base)" />
+      <ellipse ref={baseRef} cx="100" cy="228" rx="58" ry="12" fill="url(#bolt-base)" />
       <ellipse cx="100" cy="224" rx="34" ry="6" fill="none" stroke="rgba(125,211,252,0.35)" strokeWidth="1" />
 
       <g ref={bodyRef}>

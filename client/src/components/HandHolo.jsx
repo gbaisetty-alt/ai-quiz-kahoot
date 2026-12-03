@@ -41,6 +41,7 @@ function handMetrics(landmarks) {
     x: clamp((palm.x - 0.5) * 2.2, -1, 1),
     y: clamp((palm.y - 0.5) * 2.2, -1, 1),
     lean: clamp(Math.atan2(mid.x - wrist.x, wrist.y - mid.y) / (Math.PI / 3), -1, 1),
+    roll: Math.atan2(mid.x - wrist.x, wrist.y - mid.y),
     pinch: clamp(1 - pinchDist / 1.1, 0, 1),
     curls,
     thumb,
@@ -431,7 +432,7 @@ export default function HandHolo() {
             <ShieldCheck className="h-4 w-4 text-emerald-300" /> Runs on your device — video never leaves the browser
           </li>
           <li className="flex items-center gap-2">
-            <Bot className="h-4 w-4 text-cyan-300" /> Drag BOLT with your index finger — your other fingers work its arms like a puppet
+            <Bot className="h-4 w-4 text-cyan-300" /> Drag BOLT with your index finger, roll your wrist to spin it, raise your hand to make it hop — and it dances on its own when no hand is in frame
           </li>
           <li className="flex items-center gap-2">
             <Lock className="h-4 w-4 text-violet-300" /> Off until you press the button
