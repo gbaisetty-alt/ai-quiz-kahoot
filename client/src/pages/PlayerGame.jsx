@@ -5,6 +5,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Crown,
+  Hand,
   Loader2,
   LogOut,
   Sparkles,
@@ -17,6 +18,7 @@ import Brand from '../components/Brand.jsx';
 import Button from '../components/Button.jsx';
 import DifficultyBadge from '../components/DifficultyBadge.jsx';
 import Confetti from '../components/Confetti.jsx';
+import HandAnswer from '../components/HandAnswer.jsx';
 import LeaderboardList from '../components/LeaderboardList.jsx';
 import Shape from '../components/Shape.jsx';
 import TimerRing from '../components/TimerRing.jsx';
@@ -60,6 +62,7 @@ export default function PlayerGame() {
   const [podium, setPodium] = useState(null);
   const [myChoice, setMyChoice] = useState(null);
   const [answerBusy, setAnswerBusy] = useState(false);
+  const [handMode, setHandMode] = useState(false);
   const [answerStats, setAnswerStats] = useState({ answered: 0, total: 0 });
   const [online, setOnline] = useState(socket.connected);
   const [hostAway, setHostAway] = useState(false);
@@ -398,6 +401,18 @@ export default function PlayerGame() {
                   size={62}
                   strokeWidth={10}
                 />
+              </div>
+
+              <div className="mt-2 flex items-center justify-between gap-2 px-1">
+                <button
+                  type="button"
+                  onClick={() => setHandMode(true)}
+                  disabled={expired}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-bold text-white/70 ring-1 ring-inset ring-white/15 transition hover:bg-white/15 hover:text-white disabled:opacity-40"
+                >
+                  <Hand className="h-3.5 w-3.5 text-cyan-300" /> Answer with camera
+                </button>
+                <span className="text-[10px] font-medium text-white/30">point · hold · lock</span>
               </div>
 
               <div className="mt-2 grid flex-1 grid-cols-2 gap-2.5 sm:gap-3.5">
@@ -739,6 +754,17 @@ export default function PlayerGame() {
           </main>
         </div>
       )}
+
+      <AnimatePresence>
+        {handMode && phase === 'question' && question && (
+          <HandAnswer
+            key={question.index ?? 'hand'}
+            disabled={expired || answerBusy}
+            onPick={(choice) => answer(choice)}
+            onClose={() => setHandMode(false)}
+          />
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {notice && (

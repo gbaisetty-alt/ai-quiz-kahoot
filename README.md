@@ -11,6 +11,7 @@ A real-time, multiplayer live quiz game inspired by Kahoot. The host runs the ga
 - **Holo-cam hand tracking**: the landing page has an optional webcam demo that draws a glowing wireframe twin of your hand (MediaPipe HandLandmarker, up to two hands × 21 points). It only starts when you press the button, and video never leaves the browser — no server, no uploads
 - **BOLT the holo-bot**: a robot drawn next to the camera feed that copies your hand — it slides with your palm, leans with your wrist, raises its arms as your fingers extend, and blinks when you pinch thumb and index together
 - **QR join**: the host lobby shows a scannable QR code next to the PIN. Pointing a phone camera at it opens the player page with the PIN already filled in — no typing
+- **Answer by pointing (camera mode)**: on the player's phone, "Answer with camera" opens a full-screen mirrored preview split into the four answer quadrants. Point your index finger at the quadrant you want and hold for one second — the answer locks in and is submitted, just like tapping the shape. Runs on-device with MediaPipe; video is never uploaded
 - Pick-your-avatar join screen with a Wizarding-world set (wizard, witch, owl, serpent, lion, unicorn, dragon…) and animal favorites — avatars appear in the lobby, scoreboards, and podium
 - Built-in sample quiz so you can play immediately
 - Host lobby with a random 6-digit PIN, live-updating player list, copyable PIN and join link, and a scan-to-join QR code
