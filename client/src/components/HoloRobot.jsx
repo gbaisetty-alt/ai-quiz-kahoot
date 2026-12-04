@@ -21,6 +21,10 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
   const handRRef = useRef(null);
   const thumbLRef = useRef(null);
   const thumbRRef = useRef(null);
+  const thighLRef = useRef(null);
+  const thighRRef = useRef(null);
+  const kneeLRef = useRef(null);
+  const kneeRRef = useRef(null);
   const stateRef = useRef({
     x: 0, y: 0, lean: 0, pinch: 0, active: false,
     curls: [0, 0, 0, 0], thumb: 0,
@@ -29,6 +33,9 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
     tRoll: 0, roll: 0, rollAcc: 0, havePrev: false, lastX: 0,
     tEnergy: 0, energy: 0,
     bob: 0, bobVel: 0, turn: 0, act: 0, beat: 0,
+    tLegL: 0, tLegR: 0, tBendL: 0, tBendR: 0,
+    legL: 0, legR: 0, bendL: 0, bendR: 0,
+    legActive: false,
   });
 
   function apply() {
@@ -80,6 +87,25 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
     thumbLRef.current?.setAttribute('transform', `rotate(${(s.thumb * 40).toFixed(2)} 60 188.5)`);
     thumbRRef.current?.setAttribute('transform', `rotate(${(-s.thumb * 40).toFixed(2)} 140 188.5)`);
 
+    const shuffleL = Math.sin(beat) * (idle * 7 + s.energy * 6);
+    const shuffleR = Math.sin(beat + Math.PI) * (idle * 7 + s.energy * 6);
+    thighLRef.current?.setAttribute(
+      'transform',
+      `rotate(${(s.legL * 58 + shuffleL).toFixed(2)} 88 198)`,
+    );
+    thighRRef.current?.setAttribute(
+      'transform',
+      `rotate(${(-(s.legR * 58) + shuffleR).toFixed(2)} 112 198)`,
+    );
+    kneeLRef.current?.setAttribute(
+      'transform',
+      `rotate(${(s.bendL * 64 + Math.max(0, -shuffleL) * 1.6).toFixed(2)} 88 212)`,
+    );
+    kneeRRef.current?.setAttribute(
+      'transform',
+      `rotate(${(-(s.bendR * 64) - Math.max(0, -shuffleR) * 1.6).toFixed(2)} 112 212)`,
+    );
+
     const blink = 1 - Math.min(1, s.pinch) * 0.85;
     const widen = 1 + s.energy * 0.12;
     eyesRef.current?.setAttribute(
@@ -111,6 +137,20 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
         s.tCurls = metrics.curls ?? [0, 0, 0, 0];
         s.tThumb = metrics.thumb ?? 0;
         s.tRoll = metrics.roll ?? 0;
+        const legs = metrics.legs;
+        if (legs) {
+          s.legActive = true;
+          s.tLegL = legs.l ?? 0;
+          s.tLegR = legs.r ?? 0;
+          s.tBendL = legs.bendL ?? 0;
+          s.tBendR = legs.bendR ?? 0;
+        } else {
+          s.legActive = false;
+          s.tLegL = 0;
+          s.tLegR = 0;
+          s.tBendL = 0;
+          s.tBendR = 0;
+        }
         if (s.havePrev) {
           if (Math.abs(dRoll) > 0.02) s.rollAcc += dRoll;
           const dy = s.ty - prevY;
@@ -131,6 +171,11 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
         s.tThumb = 0;
         s.tRoll = 0;
         s.tEnergy = 0;
+        s.legActive = false;
+        s.tLegL = 0;
+        s.tLegR = 0;
+        s.tBendL = 0;
+        s.tBendR = 0;
       }
     },
   }), []);
@@ -145,8 +190,18 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
 
       s.act = lerp(s.act, s.active ? 1 : 0, Math.min(1, dt * 5));
       s.roll = lerp(s.roll, s.tRoll, Math.min(1, dt * 12));
+      s.lean = lerp(s.lean, s.tLean, Math.min(1, dt * 10));
       s.tEnergy = lerp(s.tEnergy, 0, Math.min(1, dt * 0.7));
       s.energy = lerp(s.energy, s.tEnergy, Math.min(1, dt * 6));
+      s.pinch = lerp(s.pinch, s.tPinch, Math.min(1, dt * 12));
+      s.thumb = lerp(s.thumb, s.tThumb, Math.min(1, dt * 12));
+      for (let i = 0; i < 4; i += 1) {
+        s.curls[i] = lerp(s.curls[i], s.tCurls[i], Math.min(1, dt * 12));
+      }
+      s.legL = lerp(s.legL, s.tLegL, Math.min(1, dt * 8));
+      s.legR = lerp(s.legR, s.tLegR, Math.min(1, dt * 8));
+      s.bendL = lerp(s.bendL, s.tBendL, Math.min(1, dt * 8));
+      s.bendR = lerp(s.bendR, s.tBendR, Math.min(1, dt * 8));
 
       s.bobVel += -s.bob * 30 * dt;
       s.bobVel *= Math.pow(0.06, dt);
@@ -204,12 +259,22 @@ const HoloRobot = forwardRef(function HoloRobot({ className = '' }, ref) {
 
       <g ref={bodyRef}>
         <g filter="url(#bolt-glow)">
-          <path
-            d="M84 196 L116 196 L109 214 Q100 220 91 214 Z"
-            fill="url(#bolt-body)"
-            stroke="rgba(56,189,248,0.55)"
-            strokeWidth="1.4"
-          />
+          <g ref={thighLRef}>
+            <rect x="84.5" y="194" width="7" height="18" rx="3.5" fill="url(#bolt-body)" stroke="rgba(56,189,248,0.55)" strokeWidth="1.2" />
+            <g ref={kneeLRef}>
+              <circle cx="88" cy="212" r="3" fill="#0a1c2e" stroke="#7dd3fc" strokeWidth="1.2" />
+              <rect x="85.5" y="212" width="5" height="11" rx="2.5" fill="url(#bolt-body)" stroke="rgba(56,189,248,0.5)" strokeWidth="1.1" />
+              <rect x="82" y="222" width="11" height="4" rx="2" fill="#7dd3fc" opacity="0.9" />
+            </g>
+          </g>
+          <g ref={thighRRef}>
+            <rect x="108.5" y="194" width="7" height="18" rx="3.5" fill="url(#bolt-body)" stroke="rgba(56,189,248,0.55)" strokeWidth="1.2" />
+            <g ref={kneeRRef}>
+              <circle cx="112" cy="212" r="3" fill="#0a1c2e" stroke="#7dd3fc" strokeWidth="1.2" />
+              <rect x="109.5" y="212" width="5" height="11" rx="2.5" fill="url(#bolt-body)" stroke="rgba(56,189,248,0.5)" strokeWidth="1.1" />
+              <rect x="107" y="222" width="11" height="4" rx="2" fill="#7dd3fc" opacity="0.9" />
+            </g>
+          </g>
           <rect x="72" y="132" width="56" height="66" rx="18" fill="url(#bolt-body)" stroke="rgba(56,189,248,0.6)" strokeWidth="1.6" />
           <rect x="84" y="150" width="32" height="20" rx="6" fill="#06101d" stroke="rgba(125,211,252,0.35)" strokeWidth="1" />
           <circle cx="100" cy="160" r="5" fill="#ffcc00" opacity="0.95" />

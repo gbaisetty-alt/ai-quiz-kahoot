@@ -8,6 +8,8 @@ import holoHand from '../assets/holo-hand.webp';
 const WASM_ROOT = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm';
 const MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const POSE_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
 const TIPS = [4, 8, 12, 16, 20];
 
@@ -17,6 +19,15 @@ const landmarkerOptions = (delegate) => ({
   numHands: 2,
   minHandDetectionConfidence: 0.6,
   minHandTrackingConfidence: 0.5,
+});
+
+const poseOptions = (delegate) => ({
+  baseOptions: { modelAssetPath: POSE_MODEL_URL, delegate },
+  runningMode: 'VIDEO',
+  numPoses: 1,
+  minPoseDetectionConfidence: 0.5,
+  minPosePresenceConfidence: 0.5,
+  minTrackingConfidence: 0.5,
 });
 
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
@@ -58,6 +69,24 @@ const HAND_CONNECTIONS = [
   [0, 17],
 ];
 
+function poseLegs(landmarks) {
+  const leg = (hip, knee, ankle) => {
+    if (!hip || !knee || !ankle) return { lift: 0, bend: 0 };
+    if ((knee.visibility ?? 1) < 0.4 || (ankle.visibility ?? 1) < 0.35) return { lift: 0, bend: 0 };
+    const span = Math.max(0.08, Math.abs(ankle.y - hip.y));
+    const kneeRatio = Math.abs(knee.y - hip.y) / span;
+    const lift = clamp((0.52 - kneeRatio) * 2.2, 0, 1);
+    const footLift = clamp(1 - span / 0.42, 0, 1);
+    const amount = Math.max(lift, footLift);
+    return { lift: amount, bend: clamp(amount * 0.9, 0, 1) };
+  };
+  // screen-left leg mirrors the person's right leg, like looking in a mirror
+  const right = leg(landmarks[24], landmarks[26], landmarks[28]);
+  const left = leg(landmarks[23], landmarks[25], landmarks[27]);
+  if (!right.lift && !left.lift) return null;
+  return { l: right.lift, r: left.lift, bendL: right.bend, bendR: left.bend };
+}
+
 function drawHex(ctx, x, y, r, angle) {
   ctx.beginPath();
   for (let i = 0; i < 6; i += 1) {
@@ -74,6 +103,9 @@ export default function HandHolo() {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const landmarkerRef = useRef(null);
+  const poseRef = useRef(null);
+  const poseLastRef = useRef(null);
+  const poseTickRef = useRef(0);
   const filesetRef = useRef(null);
   const delegateRef = useRef(null);
   const detectErrorsRef = useRef(0);
@@ -128,6 +160,7 @@ export default function HandHolo() {
     cancelAnimationFrame(rafRef.current);
     streamRef.current?.getTracks().forEach((track) => track.stop());
     landmarkerRef.current?.close?.();
+    poseRef.current?.close?.();
   }, []);
 
   useEffect(() => {
@@ -182,9 +215,9 @@ export default function HandHolo() {
       return;
     }
 
-    setMessage('Camera is on. Loading the hand-tracking model — the first run fetches about 8 MB and caches it.');
+    setMessage('Camera is on. Loading the hand + body tracking models — the first run fetches about 14 MB and caches it.');
     try {
-      const { FilesetResolver, HandLandmarker } = await import('@mediapipe/tasks-vision');
+      const { FilesetResolver, HandLandmarker, PoseLandmarker } = await import('@mediapipe/tasks-vision');
       const fileset = await FilesetResolver.forVisionTasks(WASM_ROOT);
       filesetRef.current = fileset;
       try {
@@ -193,6 +226,15 @@ export default function HandHolo() {
       } catch {
         landmarkerRef.current = await HandLandmarker.createFromOptions(fileset, landmarkerOptions('CPU'));
         delegateRef.current = 'CPU';
+      }
+      try {
+        poseRef.current = await PoseLandmarker.createFromOptions(fileset, poseOptions('GPU'));
+      } catch {
+        try {
+          poseRef.current = await PoseLandmarker.createFromOptions(fileset, poseOptions('CPU'));
+        } catch {
+          poseRef.current = null;
+        }
       }
       setMessage('');
     } catch (error) {
@@ -259,11 +301,33 @@ export default function HandHolo() {
             rebuildLandmarker();
           }
         }
-        const primary = result?.landmarks?.[0];
-        metricsRef.current = primary ? handMetrics(primary) : null;
-        robotRef.current?.update(metricsRef.current);
-        setHandsSeen(result?.landmarks?.length ?? 0);
       }
+      let poseResult = null;
+      const poseLandmarker = poseRef.current;
+      if (poseLandmarker) {
+        poseTickRef.current += 1;
+        if (poseTickRef.current % 2 === 0) {
+          try {
+            poseResult = poseLandmarker.detectForVideo(video, now);
+            poseLastRef.current = poseResult;
+          } catch {
+            poseResult = poseLastRef.current;
+          }
+        } else {
+          poseResult = poseLastRef.current;
+        }
+      }
+      const primary = result?.landmarks?.[0];
+      const legs = poseResult?.landmarks?.[0] ? poseLegs(poseResult.landmarks[0]) : null;
+      let metrics = primary ? handMetrics(primary) : null;
+      if (metrics) {
+        metrics.legs = legs || undefined;
+      } else if (legs) {
+        metrics = { x: 0, y: 0, lean: 0, pinch: 0, curls: [0, 0, 0, 0], thumb: 0, tip: null, legs };
+      }
+      metricsRef.current = metrics;
+      robotRef.current?.update(metrics);
+      if (landmarker) setHandsSeen(result?.landmarks?.length ?? 0);
 
       const panel = panelRef.current;
       const wrap = robotWrapRef.current;
@@ -288,7 +352,7 @@ export default function HandHolo() {
         }
         wrap.style.transform = `translate(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px)`;
       }
-      draw(canvas, video, result);
+      draw(canvas, video, result, poseResult);
     } catch (error) {
       if (!warnedRef.current) {
         warnedRef.current = true;
@@ -297,7 +361,7 @@ export default function HandHolo() {
     }
   }
 
-  function draw(canvas, video, result) {
+  function draw(canvas, video, result, poseResult) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
@@ -394,13 +458,36 @@ export default function HandHolo() {
       });
     });
 
+    const poseBody = poseResult?.landmarks?.[0];
+    if (poseBody) {
+      const P = (i) => {
+        const lm = poseBody[i];
+        return lm ? { x: dx + (1 - lm.x) * dw, y: dy + lm.y * dh } : null;
+      };
+      ctx.save();
+      ctx.shadowColor = 'rgba(167, 139, 250, 0.8)';
+      ctx.shadowBlur = 10;
+      ctx.strokeStyle = 'rgba(196, 181, 253, 0.6)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      [[23, 25], [25, 27], [24, 26], [26, 28]].forEach(([a, b]) => {
+        const p1 = P(a);
+        const p2 = P(b);
+        if (!p1 || !p2) return;
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+      });
+      ctx.stroke();
+      ctx.restore();
+    }
+
     if (!landmarks.length) {
       const pulse = 0.55 + Math.sin(t * 2) * 0.2;
       ctx.save();
       ctx.font = '600 11px ui-monospace, SFMono-Regular, monospace';
       ctx.fillStyle = `rgba(125, 211, 252, ${pulse})`;
       ctx.textAlign = 'center';
-      ctx.fillText('SHOW YOUR HAND TO THE CAMERA', w / 2, h - 22);
+      ctx.fillText('SHOW YOUR HAND — MOVE YOUR LEGS', w / 2, h - 22);
       ctx.restore();
     }
   }
@@ -421,8 +508,8 @@ export default function HandHolo() {
         </h2>
         <p className="mt-3 max-w-md text-sm leading-relaxed text-white/60 sm:text-base">
           Turn on the camera, hold up a hand, and a wireframe twin copies every finger in real
-          time. It is the same gesture the projector sees when you wave the class through a
-          question.
+          time — while BOLT beside it mirrors your wrist rolls, hops and leg kicks. It is the
+          same gesture the projector sees when you wave the class through a question.
         </p>
         <ul className="mt-5 space-y-2 text-sm text-white/55">
           <li className="flex items-center gap-2">
@@ -432,7 +519,7 @@ export default function HandHolo() {
             <ShieldCheck className="h-4 w-4 text-emerald-300" /> Runs on your device — video never leaves the browser
           </li>
           <li className="flex items-center gap-2">
-            <Bot className="h-4 w-4 text-cyan-300" /> Drag BOLT with your index finger, roll your wrist to spin it, raise your hand to make it hop — and it dances on its own when no hand is in frame
+            <Bot className="h-4 w-4 text-cyan-300" /> Drag BOLT with your index finger, roll your wrist to spin it, raise your hand to hop, move a leg to kick — and it dances on its own when nobody is in frame
           </li>
           <li className="flex items-center gap-2">
             <Lock className="h-4 w-4 text-violet-300" /> Off until you press the button
