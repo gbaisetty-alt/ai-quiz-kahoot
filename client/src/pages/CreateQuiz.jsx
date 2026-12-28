@@ -1,22 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
   ArrowLeft,
+  Bot,
   Check,
-  ClipboardPaste,
   Clock,
-  Copy,
-  ExternalLink,
   FileText,
   ListChecks,
   Paperclip,
   Play,
   Plus,
+  Send,
   Sparkles,
   Trash2,
-  Wand2,
   X,
 } from 'lucide-react';
 import Brand from '../components/Brand.jsx';
@@ -25,12 +23,7 @@ import Shape from '../components/Shape.jsx';
 import { SERVER_URL, request } from '../lib/socket.js';
 import { saveHostToken } from '../lib/session.js';
 import { ANSWERS } from '../lib/answers.js';
-import {
-  buildChatGptPrompt,
-  copyText,
-  extractQuizJson,
-  normalizeImportedQuiz,
-} from '../lib/quizImport.js';
+import { runQuizBot } from '../lib/quizBot.js';
 import { extractTextFromFile } from '../lib/fileText.js';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
@@ -276,6 +269,9 @@ function QuestionEditor({ question, index, count, onChange, onOptionChange, onRe
   );
 }
 
+const BOT_GREETING =
+  "Hi! I'm your offline quiz bot — no account, no key, nothing leaves this device. Paste notes, or attach a PDF/DOCX/TXT/MD/CSV/JSON file, then tell me what to do: “make 10 hard questions”, “add 5 easy”, “replace with 8”, “summarize this”, “clear”, or “help”.";
+
 export default function CreateQuiz() {
   const navigate = useNavigate();
   const [title, setTitle] = useState('');
@@ -283,31 +279,17 @@ export default function CreateQuiz() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [sampleBusy, setSampleBusy] = useState(false);
-  const [aiTopic, setAiTopic] = useState('');
-  const [aiCount, setAiCount] = useState(8);
-  const [aiDifficulty, setAiDifficulty] = useState('medium');
-  const [aiBusy, setAiBusy] = useState(false);
-  const [aiError, setAiError] = useState('');
-  const [aiNotice, setAiNotice] = useState('');
-  const [aiEnabled, setAiEnabled] = useState(false);
-  const [aiMode, setAiMode] = useState('add');
-  const [pasteText, setPasteText] = useState('');
+  const [botMode, setBotMode] = useState('add');
+  const [botInput, setBotInput] = useState('');
+  const [botBusy, setBotBusy] = useState(false);
+  const [botMessages, setBotMessages] = useState(() => [
+    { id: uid(), from: 'bot', text: BOT_GREETING },
+  ]);
   const [sourceFiles, setSourceFiles] = useState([]);
+  const botEndRef = useRef(null);
+  const botNotesRef = useRef('');
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch(`${SERVER_URL}/api/ai/status`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (!cancelled) setAiEnabled(Boolean(data?.enabled));
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const preparedQuestions = aiMode === 'add' ? questions.filter(questionHasContent) : [];
+  const preparedQuestions = botMode === 'add' ? questions.filter(questionHasContent) : [];
 
   const sourceText = sourceFiles
     .filter((file) => file.status === 'ready')
@@ -316,22 +298,27 @@ export default function CreateQuiz() {
     .slice(0, 12_000);
   const filesReading = sourceFiles.some((file) => file.status === 'reading');
 
+  useEffect(() => {
+    botEndRef.current?.scrollIntoView({ block: 'end' });
+  }, [botMessages, botBusy]);
+
   async function addSourceFiles(fileList) {
     const incoming = [...fileList];
     if (!incoming.length) return;
-    setAiError('');
-    setAiNotice('');
     const room = MAX_SOURCE_FILES - sourceFiles.length;
     if (room <= 0) {
-      setAiError(`You can attach up to ${MAX_SOURCE_FILES} source files.`);
+      appendBot('bot', `You can attach up to ${MAX_SOURCE_FILES} files. Remove one first to add another.`);
       return;
     }
     const selected = incoming.slice(0, room);
     if (incoming.length > room) {
-      setAiError(`Only the first ${room} file${room === 1 ? '' : 's'} were added (${MAX_SOURCE_FILES} max).`);
+      appendBot('bot', `Only the first ${room} file${room === 1 ? '' : 's'} were added (${MAX_SOURCE_FILES} max).`);
     }
     const entries = selected.map((file) => ({ id: uid(), name: file.name, status: 'reading' }));
     setSourceFiles((prev) => [...prev, ...entries]);
+    appendBot('bot', `Reading ${entries.map((entry) => entry.name).join(', ')}…`);
+    const ready = [];
+    const failed = [];
     await Promise.all(
       selected.map(async (file, index) => {
         const entry = entries[index];
@@ -344,40 +331,37 @@ export default function CreateQuiz() {
                 : item,
             ),
           );
+          ready.push(`${entry.name} (${(text.length / 1000).toFixed(1)}k characters)`);
         } catch (err) {
           setSourceFiles((prev) =>
             prev.map((item) =>
               item.id === entry.id ? { ...item, status: 'error', error: err.message } : item,
             ),
           );
+          failed.push(`${entry.name}: ${err.message}`);
         }
       }),
     );
+    const lines = [];
+    if (ready.length) {
+      lines.push(`Got it — loaded ${ready.join(', ')}. Tell me what to make, e.g. "make 10 hard questions" or "summarize this".`);
+    }
+    if (failed.length) lines.push(`Could not read ${failed.join('; ')}`);
+    if (lines.length) appendBot('bot', lines.join('\n'));
   }
 
   const removeSourceFile = (id) =>
     setSourceFiles((prev) => prev.filter((file) => file.id !== id));
 
-  const aiPromptPreview = buildChatGptPrompt({
-    topic: aiTopic.trim() || 'your topic',
-    count: aiCount,
-    difficulty: aiDifficulty,
-    existingQuestions: preparedQuestions
-      .map((question) => question.text.trim())
-      .filter(Boolean)
-      .slice(0, 20),
-    sourceText,
-  });
-
-  function applyDraft(draft) {
-    const base = aiMode === 'add' ? questions.filter(questionHasContent) : [];
+  function applyDraft(draft, mode = botMode) {
+    const base = mode === 'add' ? questions.filter(questionHasContent) : [];
     const incoming = draft.questions.map((question) =>
       blankQuestion({
         text: question.text,
         options: [...question.options],
         correctIndex: question.correctIndex,
         timeLimit: question.timeLimit,
-        difficulty: question.difficulty ?? aiDifficulty,
+        difficulty: question.difficulty ?? 'medium',
       }),
     );
     if (base.length + incoming.length > MAX_QUESTIONS) {
@@ -386,50 +370,66 @@ export default function CreateQuiz() {
       );
     }
     setQuestions([...base, ...incoming]);
-    setTitle(aiMode === 'add' ? title.trim() || draft.title : draft.title);
+    setTitle(mode === 'add' ? title.trim() || draft.title : draft.title);
     setError('');
     return base.length + incoming.length;
   }
 
-  async function copyPrompt() {
-    setAiError('');
-    setAiNotice('');
-    if (!aiTopic.trim()) {
-      setAiError('Describe a topic first, like "The solar system for grade 7".');
-      return;
-    }
-    if (filesReading) {
-      setAiError('Wait for the attached file to finish reading, then copy the prompt.');
-      return;
-    }
-    try {
-      await copyText(aiPromptPreview);
-      setAiNotice(
-        `Prompt copied${sourceText ? ' with your notes' : ''}. Paste it into ChatGPT, then paste the reply below.`,
-      );
-    } catch {
-      setAiError('Could not copy automatically. Open the prompt preview and copy it manually.');
-    }
+  function appendBot(from, text) {
+    setBotMessages((prev) => [...prev, { id: uid(), from, text }]);
   }
 
-  function importReply() {
-    setAiError('');
-    setAiNotice('');
-    if (!pasteText.trim()) {
-      setAiError('Paste ChatGPT\u2019s reply first.');
+  function sendBotMessage() {
+    if (botBusy) return;
+    const text = botInput.trim();
+    if (!text && !sourceFiles.length) return;
+    if (filesReading) {
+      appendBot('bot', 'One moment — the attached file is still being read. Send again once it finishes.');
       return;
     }
+    if (text) appendBot('user', text);
+    setBotBusy(true);
+    const inputHasMaterial = text.split(/\s+/).filter(Boolean).length >= 20;
+    const filesText = inputHasMaterial
+      ? sourceText
+      : [sourceText, botNotesRef.current].filter(Boolean).join('\n\n');
     try {
-      const quiz = normalizeImportedQuiz(extractQuizJson(pasteText));
-      const total = applyDraft(quiz);
-      setPasteText('');
-      const summary =
-        aiMode === 'add'
-          ? `Added ${quiz.questions.length} questions — ${total} total.`
-          : `Imported ${quiz.questions.length} questions.`;
-      setAiNotice(`${summary} Review them below, then press Create & host.`);
+      const result = runQuizBot({
+        input: text,
+        filesText,
+        defaultMode: botMode,
+        existingTexts: questions
+          .filter(questionHasContent)
+          .map((question) => question.text.trim())
+          .filter(Boolean),
+      });
+      let reply = result.reply || '';
+      if (result.action === 'clear') {
+        setQuestions([blankQuestion()]);
+        setTitle('');
+      } else if (result.action === 'generate' && result.draft) {
+        try {
+          const mode = result.mode ?? botMode;
+          const total = applyDraft(result.draft, mode);
+          if (inputHasMaterial) botNotesRef.current = text;
+          const n = result.draft.questions.length;
+          const lead =
+            mode === 'replace'
+              ? `Replaced the quiz with ${n} question${n === 1 ? '' : 's'}.`
+              : `Added ${n} question${n === 1 ? '' : 's'} — ${total} total now.`;
+          reply = [reply, `${lead} Review and edit them on the right — or tell me to add more.`]
+            .filter(Boolean)
+            .join('\n');
+        } catch (err) {
+          reply = err.message;
+        }
+      }
+      appendBot('bot', reply || 'Done.');
+      setBotInput('');
     } catch (err) {
-      setAiError(err.message);
+      appendBot('bot', `Something went wrong while reading that: ${err.message}`);
+    } finally {
+      setBotBusy(false);
     }
   }
 
@@ -475,65 +475,6 @@ export default function CreateQuiz() {
       setError('Could not load the sample quiz. Make sure the real-time server is running.');
     } finally {
       setSampleBusy(false);
-    }
-  }
-
-  async function generateWithAI() {
-    if (!aiTopic.trim()) {
-      setAiError('Describe a topic first, like "The solar system for grade 7".');
-      return;
-    }
-    if (filesReading) {
-      setAiError('Wait for the attached file to finish reading before generating.');
-      return;
-    }
-    if (aiMode === 'add' && preparedQuestions.length + aiCount > MAX_QUESTIONS) {
-      setAiError(
-        `You already have ${preparedQuestions.length} questions; asking for ${aiCount} more would pass the ${MAX_QUESTIONS}-question limit.`,
-      );
-      return;
-    }
-    setAiError('');
-    setAiNotice('');
-    setAiBusy(true);
-    try {
-      const res = await fetch(`${SERVER_URL}/api/ai/quiz`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          topic: aiTopic.trim(),
-          count: aiCount,
-          difficulty: aiDifficulty,
-          existing:
-            aiMode === 'add'
-              ? preparedQuestions
-                  .map((question) => question.text.trim())
-                  .filter(Boolean)
-                  .slice(0, 20)
-              : [],
-          source: sourceText,
-        }),
-        signal: AbortSignal.timeout(60_000),
-      });
-      const data = await res.json().catch(() => null);
-      if (!data?.ok || !data.quiz) {
-        setAiError(data?.error || 'Could not generate a quiz. Try again.');
-        return;
-      }
-      try {
-        const total = applyDraft(data.quiz);
-        const summary =
-          aiMode === 'add'
-            ? `Added ${data.quiz.questions.length} questions — ${total} total.`
-            : `Generated ${data.quiz.questions.length} questions.`;
-        setAiNotice(`${summary} Review them below, then press Create & host.`);
-      } catch (err) {
-        setAiError(err.message);
-      }
-    } catch {
-      setAiError('Could not reach the AI service. Check your connection and try again.');
-    } finally {
-      setAiBusy(false);
     }
   }
 
@@ -663,15 +604,15 @@ export default function CreateQuiz() {
             <section className="rounded-3xl bg-gradient-to-br from-accent/15 via-white/[0.06] to-white/[0.03] p-4 ring-1 ring-inset ring-accent/25 sm:p-5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="grid h-7 w-7 place-items-center rounded-xl bg-accent/20 text-accent">
-                  <Wand2 className="h-4 w-4" />
+                  <Bot className="h-4 w-4" />
                 </span>
-                <h2 className="text-sm font-bold">Generate with ChatGPT</h2>
-                <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white/50">
-                  {aiEnabled ? 'API ready' : 'No API key'}
+                <h2 className="text-sm font-bold">QuizBlitz Bot</h2>
+                <span className="rounded-full bg-answer-green/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#9ef0b8]">
+                  Offline · no key
                 </span>
                 <div
                   role="group"
-                  aria-label="How to apply the AI questions"
+                  aria-label="How to apply new questions"
                   className="ml-auto flex items-center gap-0.5 rounded-full bg-white/5 p-0.5 ring-1 ring-inset ring-white/10"
                 >
                   {[
@@ -681,15 +622,15 @@ export default function CreateQuiz() {
                     <button
                       key={value}
                       type="button"
-                      onClick={() => setAiMode(value)}
-                      aria-pressed={aiMode === value}
+                      onClick={() => setBotMode(value)}
+                      aria-pressed={botMode === value}
                       title={
                         value === 'add'
-                          ? 'Keep your questions and add the AI ones after them'
-                          : 'Replace every question with the AI ones'
+                          ? 'Keep your questions and add the new ones after them'
+                          : 'Replace every question with the new ones'
                       }
                       className={`rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide transition ${
-                        aiMode === value
+                        botMode === value
                           ? 'bg-accent text-brand-night'
                           : 'text-white/50 hover:text-white'
                       }`}
@@ -700,103 +641,39 @@ export default function CreateQuiz() {
                 </div>
               </div>
               <p className="mt-2 text-xs leading-relaxed text-white/50">
-                Set a topic, copy the ready-made prompt into ChatGPT, then paste its reply
-                here.{' '}
-                {aiMode === 'add'
-                  ? 'New questions are added after the ones you prepared, and the prompt avoids repeating them.'
-                  : 'The reply replaces every question below.'}{' '}
-                No account or key needed in this app.
+                Your own quiz assistant — it runs inside this page, so your notes never leave your
+                device. Paste text or attach a file, then talk to it like a chat: “make 10 hard
+                questions”, “add 5 easy”, “summarize this”, “clear”, “help”.{' '}
+                {botMode === 'add'
+                  ? 'New questions are added after the ones you already have.'
+                  : 'New questions replace every question below.'}
               </p>
 
-              <div className="mt-3 flex flex-col gap-2 lg:flex-row">
-                <input
-                  value={aiTopic}
-                  onChange={(e) => setAiTopic(e.target.value.slice(0, 120))}
-                  maxLength={120}
-                  placeholder="e.g. Harry Potter trivia, space, world capitals"
-                  aria-label="Topic for AI quiz generation"
-                  className="min-w-0 flex-1 rounded-xl bg-white/10 px-3.5 py-2.5 text-sm ring-1 ring-inset ring-white/15 transition placeholder:text-white/30 focus:bg-white/15 focus:outline-none focus:ring-2 focus:ring-accent/60"
-                />
-                <div className="flex flex-wrap gap-2">
-                  <label className="flex items-center gap-1 rounded-xl bg-white/10 px-2.5 py-2 text-[11px] font-bold text-white/60 ring-1 ring-inset ring-white/15">
-                    <span className="sr-only">Number of questions</span>
-                    <select
-                      value={aiCount}
-                      onChange={(e) => setAiCount(Number(e.target.value))}
-                      className="bg-transparent font-bold text-white focus:outline-none"
-                    >
-                      {[5, 8, 10, 12, 15].map((n) => (
-                        <option key={n} value={n} className="bg-brand-night">
-                          {n} Qs
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="flex items-center gap-1 rounded-xl bg-white/10 px-2.5 py-2 text-[11px] font-bold text-white/60 ring-1 ring-inset ring-white/15">
-                    <span className="sr-only">Difficulty</span>
-                    <select
-                      value={aiDifficulty}
-                      onChange={(e) => setAiDifficulty(e.target.value)}
-                      className="bg-transparent font-bold capitalize text-white focus:outline-none"
-                    >
-                      {['easy', 'medium', 'hard'].map((level) => (
-                        <option key={level} value={level} className="bg-brand-night">
-                          {level}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <Button size="sm" onClick={copyPrompt} className="shrink-0">
-                    <Copy className="h-4 w-4" /> Copy prompt
-                  </Button>
-                  <a
-                    href="https://chatgpt.com/"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-xs font-bold text-white/70 ring-1 ring-inset ring-white/20 transition hover:bg-white/10 hover:text-white"
+              <div
+                role="log"
+                aria-label="Bot conversation"
+                className="mt-3 max-h-80 space-y-2 overflow-y-auto rounded-2xl bg-black/25 p-3 ring-1 ring-inset ring-white/10"
+              >
+                {botMessages.map((message) => (
+                  <div
+                    key={message.id}
+                    className={`flex ${message.from === 'user' ? 'justify-end' : 'justify-start'}`}
                   >
-                    Open ChatGPT <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                  {aiEnabled && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={generateWithAI}
-                      loading={aiBusy}
-                      className="shrink-0"
+                    <p
+                      className={`max-w-[88%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-xs leading-relaxed ${
+                        message.from === 'user'
+                          ? 'rounded-br-sm bg-accent font-medium text-brand-night'
+                          : 'rounded-bl-sm bg-white/10 text-white/80'
+                      }`}
                     >
-                      {!aiBusy && <Sparkles className="h-4 w-4" />}
-                      {aiBusy ? 'Drafting…' : 'Generate now'}
-                    </Button>
-                  )}
-                </div>
-              </div>
-
-              <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                <label
-                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-2 text-[11px] font-bold text-white/70 ring-1 ring-inset ring-white/15 transition hover:bg-white/15 hover:text-white focus-within:ring-2 focus-within:ring-accent/60 ${
-                    sourceFiles.length >= MAX_SOURCE_FILES
-                      ? 'pointer-events-none opacity-40'
-                      : ''
-                  }`}
-                >
-                  <Paperclip className="h-3.5 w-3.5" />
-                  Attach notes or slides
-                  <input
-                    type="file"
-                    multiple
-                    accept=".pdf,.docx,.txt,.md,.markdown,.csv,.json"
-                    aria-label="Attach files for AI question generation"
-                    className="sr-only"
-                    onChange={(e) => {
-                      addSourceFiles(e.target.files);
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
-                <span className="text-[11px] leading-snug text-white/35">
-                  PDF, DOCX, TXT, MD, CSV, JSON · up to {MAX_SOURCE_FILES} files, 8 MB each
-                </span>
+                      {message.text}
+                    </p>
+                  </div>
+                ))}
+                {botBusy && (
+                  <p className="text-[11px] font-medium text-white/40">Bot is thinking…</p>
+                )}
+                <div ref={botEndRef} />
               </div>
 
               {sourceFiles.length > 0 && (
@@ -838,44 +715,57 @@ export default function CreateQuiz() {
                 </ul>
               )}
 
-              {aiNotice && (
-                <p role="status" className="mt-2 text-xs font-medium text-[#9ef0b8]">
-                  {aiNotice}
-                </p>
-              )}
-              {aiError && (
-                <p role="alert" className="mt-2 text-xs font-medium text-[#ffb3c1]">
-                  {aiError}
-                </p>
-              )}
-
-              <details className="mt-3 rounded-xl bg-black/20 px-3 py-2 text-xs text-white/45">
-                <summary className="cursor-pointer font-semibold text-white/60">
-                  Preview the prompt
-                </summary>
-                <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-white/55">
-                  {aiPromptPreview}
-                </pre>
-              </details>
-
-              <div className="mt-4 border-t border-white/10 pt-3">
-                <label
-                  htmlFor="ai-paste"
-                  className="text-[11px] font-bold uppercase tracking-[0.16em] text-white/45"
-                >
-                  Paste ChatGPT&apos;s reply
-                </label>
+              <div className="mt-3 rounded-2xl bg-white/[0.06] p-2 ring-1 ring-inset ring-white/10 focus-within:ring-2 focus-within:ring-accent/60">
                 <textarea
-                  id="ai-paste"
-                  value={pasteText}
-                  onChange={(e) => setPasteText(e.target.value)}
-                  rows={4}
-                  placeholder="Paste the whole reply. I'll find the JSON even if it's wrapped in text or a code block."
-                  className="mt-1.5 w-full resize-y rounded-xl bg-white/10 px-3.5 py-2.5 font-mono text-xs ring-1 ring-inset ring-white/15 transition placeholder:font-sans placeholder:text-white/30 focus:bg-white/15 focus:outline-none focus:ring-2 focus:ring-accent/60"
+                  value={botInput}
+                  onChange={(e) => setBotInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      sendBotMessage();
+                    }
+                  }}
+                  rows={3}
+                  aria-label="Message the quiz bot"
+                  placeholder={'Paste notes or type a command — e.g. "make 10 hard questions". Enter sends, Shift+Enter adds a line.'}
+                  className="w-full resize-y bg-transparent px-1.5 py-1 text-sm placeholder:text-white/30 focus:outline-none"
                 />
-                <Button size="sm" onClick={importReply} className="mt-2 w-full sm:w-auto">
-                  <ClipboardPaste className="h-4 w-4" /> Import quiz
-                </Button>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <label
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-2 text-[11px] font-bold text-white/70 ring-1 ring-inset ring-white/15 transition hover:bg-white/15 hover:text-white ${
+                      sourceFiles.length >= MAX_SOURCE_FILES
+                        ? 'pointer-events-none opacity-40'
+                        : ''
+                    }`}
+                  >
+                    <Paperclip className="h-3.5 w-3.5" />
+                    Attach file
+                    <input
+                      type="file"
+                      multiple
+                      accept=".pdf,.docx,.txt,.md,.markdown,.csv,.json"
+                      aria-label="Attach files for the quiz bot"
+                      className="sr-only"
+                      onChange={(e) => {
+                        addSourceFiles(e.target.files);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  <span className="text-[11px] leading-snug text-white/35">
+                    PDF, DOCX, TXT, MD, CSV, JSON · up to {MAX_SOURCE_FILES} files, 8 MB each
+                  </span>
+                  <Button
+                    size="sm"
+                    onClick={sendBotMessage}
+                    loading={botBusy}
+                    disabled={filesReading || (!botInput.trim() && !sourceFiles.length)}
+                    className="ml-auto shrink-0"
+                  >
+                    {!botBusy && <Send className="h-3.5 w-3.5" />}
+                    {botBusy ? 'Working…' : 'Send'}
+                  </Button>
+                </div>
               </div>
             </section>
 

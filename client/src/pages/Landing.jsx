@@ -105,7 +105,14 @@ export default function Landing() {
 
       <header className="relative z-20 mx-auto flex w-full max-w-6xl items-center justify-between px-5 py-5 sm:px-8 sm:py-6">
         <Brand />
-        <nav className="flex items-center gap-2 text-sm sm:gap-3">
+        <nav className="flex items-center gap-1 text-sm sm:gap-2">
+          <Link
+            to="/games"
+            className="inline-flex items-center gap-1.5 rounded-full px-3 py-2 font-semibold text-white/75 transition hover:text-white sm:px-4"
+          >
+            <Gamepad2 className="h-4 w-4 text-cyan-300" />
+            Games
+          </Link>
           <Link
             to="/join"
             className="rounded-full px-3 py-2 font-semibold text-white/75 transition hover:text-white sm:px-4"
@@ -230,6 +237,9 @@ export default function Landing() {
             </Button>
             <Button as={Link} to="/join" variant="outline">
               <Gamepad2 className="h-4 w-4" /> Join a Game
+            </Button>
+            <Button as={Link} to="/games" variant="outline">
+              <Gamepad2 className="h-4 w-4 text-cyan-300" /> Play the Arcade
             </Button>
           </div>
         </section>

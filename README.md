@@ -6,8 +6,9 @@ A real-time, multiplayer live quiz game inspired by Kahoot. The host runs the ga
 
 - Landing page with **Host a Quiz** and **Join a Game** flows
 - Quiz builder: title, unlimited questions (up to 50), 4 answers each, correct answer, per-question timer (presets or any custom value from 10–60s)
-- **ChatGPT quiz generation**: copy a ready-made prompt into [chatgpt.com](https://chatgpt.com), paste its JSON reply back, and the questions, options, answer key, and timers load into the editor. Choose **Add** to mix AI questions with ones you wrote yourself (the prompt avoids duplicates) or **Replace** to swap them in. Attach lecture notes or slides (PDF, DOCX, TXT, MD, CSV, JSON) and their text is fed into the prompt, so questions come from your own material. Works with no API key or account in the app; adding an OpenAI key enables one-click generation instead
-- **Difficulty labels**: every question can be tagged **Easy**, **Medium**, or **Hard** in the editor. AI-generated questions arrive pre-labelled, and the badge is shown on the host screen and on players' phones while the question is live
+- **QuizBlitz Bot** (offline, no account, no API key): a chat panel in the quiz builder. Paste notes or attach up to 3 files (PDF, DOCX, TXT, MD, CSV, JSON; 8 MB each — extracted in the browser, nothing is uploaded), then command it in plain language: `make 10 hard questions`, `add 5 easy`, `replace with 8`, `summarize this`, `clear`, `help`. Choose **Add** to append to the questions you already wrote or **Replace** to swap them in. Questions are built from your own material as fill-in-the-blank, definition, true/false, and which-is-which items with four options each
+- **The QuizBlitz Arcade** (`/games`): four browser games with **100 levels each** and difficulty that rises with every level. Progress (unlocked levels + best score per level) is saved on the device. **Neon Drift** (car racing — dodge traffic, faster and denser each level, swerving cars from level 25, oncoming traffic from 50, two-way lanes from 75; drag or arrow keys), **Number Crunch** (math — 5 questions per level, 3 lives, from single-digit addition up to two-digit products, powers and remainders), **Mind Maze** (reasoning — number/letter series, odd-one-out, code words, analogies), **Blitz Chess** (play White against an AI that gets deeper and less blunder-prone each level, from Beginner to Grandmaster)
+- **Difficulty labels**: every question can be tagged **Easy**, **Medium**, or **Hard** in the editor. Bot-drafted questions arrive pre-labelled, and the badge is shown on the host screen and on players' phones while the question is live
 - **Holo-cam hand tracking**: the landing page has an optional webcam demo that draws a glowing wireframe twin of your hand (MediaPipe HandLandmarker, up to two hands × 21 points). It only starts when you press the button, and video never leaves the browser — no server, no uploads
 - **BOLT the holo-bot**: a robot drawn next to the camera feed that copies your body — it slides with your palm, spins with your wrist, hops when you lift your hand, raises its arms as your fingers extend, blinks when you pinch thumb and index together, and kicks its articulated legs when you move yours (body-pose tracking). When nobody is in frame it dances on its own
 - **QR join**: the host lobby shows a scannable QR code next to the PIN. Pointing a phone camera at it opens the player page with the PIN already filled in — no typing
@@ -91,29 +92,40 @@ https://render.com/deploy?repo=https://github.com/gbaisetty-alt/quiznyt
 
 Alternative hosts that support Node + WebSockets: Railway, Fly.io, Heroku. Any of them just needs `npm run build` and `npm start`.
 
-## ChatGPT quiz generation
+## QuizBlitz Bot (offline quiz generation)
 
-The **Generate with ChatGPT** panel in the quiz builder works in two modes.
+The **QuizBlitz Bot** panel in the quiz builder drafts questions from your own material without any account, API key, or internet call — everything runs in the browser.
 
-### No key needed: copy, ask, paste
+1. Pick **Add** or **Replace** in the panel header. Add keeps the questions you already wrote and appends new ones; Replace swaps everything. Add is the default.
+2. Paste your notes into the message box, or press the paperclip to attach up to 3 source files (PDF, DOCX, TXT, MD, CSV, JSON; 8 MB each). File text is extracted in the browser — files are never uploaded. Scanned PDFs with no selectable text and PowerPoint files are not supported (export slides to PDF first).
+3. Tell the bot what to do, for example:
+   - `make 10 hard questions` (also `easy` / `medium`, any count up to 50)
+   - `add 5 easy` — remembers your pasted/attached notes for follow-up commands
+   - `replace with 8` — replaces the quiz with fresh questions from the material
+   - `summarize this` — short offline summary: word/sentence count, key topics, key points
+   - `clear` — empties the quiz, `help` — lists commands
+4. Review and edit the drafted questions on the right; they are normal editor rows with difficulty badges.
 
-1. Pick **Add** or **Replace** in the panel header. Add keeps the questions you already wrote and appends the AI ones (the prompt asks ChatGPT not to repeat them); Replace swaps everything. Add is the default.
-2. Optionally press **Attach notes or slides** to add up to 3 source files (PDF, DOCX, TXT, MD, CSV, JSON; 8 MB each). The extracted text — up to ~12,000 characters — is embedded in the prompt, so ChatGPT writes questions from your syllabus or lecture material. Scanned PDFs with no selectable text and PowerPoint files are not supported (export slides to PDF first).
-3. Type a topic (or just "use the attached notes"), pick the question count and difficulty, and press **Copy prompt**.
-4. Press **Open ChatGPT**, paste the prompt, and send it.
-5. Copy ChatGPT's reply and paste it into **Paste ChatGPT's reply** in QuizBlitz, then press **Import quiz**.
+The bot writes questions from the sentences in your material: fill-in-the-blank (cloze) items, "What is …?" definition items, true/false items, and which-is-which items, each with four options and one correct answer. If the material is too short it will say so and ask for more. A quiz JSON reply can still be pasted straight into the chat to import it.
 
-The importer accepts a bare JSON object, a JSON array of questions, a fenced code block, or JSON wrapped in ChatGPT's commentary. It also understands `correctIndex`, `correctAnswer` as "A"–"D", or the correct answer's exact text, and reads the optional `difficulty` field (`easy`, `medium`, `hard`). Everything is validated before it replaces the editor's questions, and the result is fully editable. With **Add**, your existing quiz title is kept; the AI's title is only used when yours is empty. The usual 50-question quiz limit applies to the combined list.
+PDF and DOCX text extraction runs entirely in the browser (`pdfjs-dist` and `mammoth`, loaded on demand).
 
-PDF and DOCX text extraction runs entirely in the browser (`pdfjs-dist` and `mammoth`, loaded on demand) — files are never uploaded to the server.
+### Optional: OpenAI key (server endpoint only)
 
-### Optional: one-click generation with an OpenAI key
+The server still exposes `POST /api/ai/quiz` for programmatic use, but the app's UI no longer calls it and the bot never needs it. To use it, add `OPENAI_API_KEY` (and optionally `OPENAI_MODEL`, default `gpt-4o-mini`) to your host environment. A ChatGPT Plus subscription does **not** include API access — the key needs its own billing. The endpoint is rate-limited to 5 requests per IP per 10 minutes and caps questions at 15.
 
-1. Create an API key at [platform.openai.com/api-keys](https://platform.openai.com/api-keys). A ChatGPT Plus subscription does **not** include API access — the key needs its own billing.
-2. Add `OPENAI_API_KEY` as an environment variable on your host (Render: **Environment → Add Environment Variable**, then redeploy). `OPENAI_MODEL` defaults to `gpt-4o-mini`.
-3. The panel detects the key and shows **Generate now**, which drafts the quiz in place. Locally: `OPENAI_API_KEY=sk-... npm start`.
+## Arcade — four games, 100 levels each
 
-The key never reaches the browser: generation goes through `POST /api/ai/quiz`, which is rate-limited to 5 requests per IP per 10 minutes, caps questions at 15, and validates the AI's JSON against the same rules as manually built quizzes. Each draft costs roughly $0.001–0.003 with `gpt-4o-mini`.
+Open **Games** from the landing page (or go to `/games`). Each game has 100 levels; level 1 is open and clearing a level unlocks the next. The level grid shows cleared (gold), unlocked, and locked levels, plus your best score per level. **Reset progress** clears saved progress for that game. Progress lives in `localStorage` under `quizblitz:game:<id>`, per device and per browser — nothing is sent to the server.
+
+| Game | How it plays | Difficulty ramp |
+| --- | --- | --- |
+| **Neon Drift** (car racing) | Steer with the left/right arrow keys, A/D, hold pads, or drag anywhere on the track. 3 lanes, 3 lives, reach the distance target to clear. | Target distance +95 m, scroll speed +5, spawn interval shrinks and traffic speeds up every level; swerving cars from level 25, oncoming traffic from 50, two-way lanes from 75 |
+| **Number Crunch** (math) | 5 questions per level, 3 lives, numpad or keyboard entry. 100 points per correct answer; lives left add a 50-point bonus each. | 10 bands of 10 levels: single-digit addition → subtraction & teen addition → times tables & 2-digit sums → division & 2-digit × 1-digit → order of operations → percentages, negatives & missing numbers → simple equations & squares → multi-step & factors → both-sides equations & ratios → two-digit products, powers & remainders |
+| **Mind Maze** (reasoning) | 5 multiple-choice puzzles per level, 3 lives: number series, letter series, odd one out, Caesar code words, and analogies. | Larger steps, harder sequences (second-order, interleaved, Fibonacci, cubes), primes/powers/squares tricks, and wider numeric ranges at higher levels |
+| **Blitz Chess** | You play White against an AI. Tap a piece to see its legal moves (dots = move, ring = capture); promotion is automatic to queen. Checkmate wins the level; stalemate is a draw. | AI search depth 1 → 4 plies, thinking budget 60 → 1200 ms, blunder chance 55% → 0%, from Beginner to Grandmaster |
+
+Each level is generated deterministically from the level number, so a level is always the same puzzle for everyone. Score formulas: race `level × 100 + lives × 50`, math/reasoning `100 per correct answer + lives × 50`, chess `level × 100`.
 
 ## How to play
 
@@ -143,8 +155,9 @@ points = correct ? Math.round(1000 * (timeRemaining / totalTime)) : 0
 │   └── src/
 │       ├── main.jsx, App.jsx, index.css
 │       ├── components/         # Brand, Shape, TimerRing, Confetti, LeaderboardList, Button
-│       ├── lib/                # socket client, answer palette, session storage, countdown hook
-│       └── pages/              # Landing, CreateQuiz, Join, HostGame, PlayerGame
+│       ├── games/              # CarRace, ChessGame, MathGame, ReasoningGame
+│       ├── lib/                # socket client, answer palette, quizBot, mathLevels, reasoningLevels, chessEngine, gameProgress, file text extraction
+│       └── pages/              # Landing, CreateQuiz, Join, HostGame, PlayerGame, Games
 ├── server/
 │   ├── index.js                # Express + Socket.IO game engine (rooms, timers, scoring)
 │   └── sampleQuiz.js
@@ -169,8 +182,8 @@ The server validates quiz payloads (1–50 questions, exactly 4 non-empty answer
 | --- | --- | --- |
 | `PORT` | `3001` | Socket.IO/Express server port |
 | `VITE_SERVER_URL` | dev: `http://<current-host>:3001`, prod: same origin | Override the client's server URL if the API is hosted elsewhere |
-| `OPENAI_API_KEY` | — | Optional; enables the one-click **Generate now** button. The copy/paste ChatGPT flow works without it |
-| `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI model used for one-click quiz drafts |
+| `OPENAI_API_KEY` | — | Optional; only used by the server's `/api/ai/quiz` endpoint. The in-app QuizBlitz Bot never needs it |
+| `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI model used by the optional `/api/ai/quiz` endpoint |
 
 ## Notes
 
