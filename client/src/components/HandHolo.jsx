@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Bot, Camera, CameraOff, Hand, Lock, Radar, ShieldCheck } from 'lucide-react';
+import { Bot, Camera, CameraOff, Hand, Lock, MessageCircle, Radar, ShieldCheck } from 'lucide-react';
+import BoltChat from './BoltChat.jsx';
 import Button from './Button.jsx';
 import HoloRobot from './HoloRobot.jsx';
 import holoHand from '../assets/holo-hand.webp';
@@ -76,16 +77,81 @@ function poseLegs(landmarks) {
     const span = Math.max(0.08, Math.abs(ankle.y - hip.y));
     const kneeRatio = Math.abs(knee.y - hip.y) / span;
     const lift = clamp((0.52 - kneeRatio) * 2.2, 0, 1);
-    const footLift = clamp(1 - span / 0.42, 0, 1);
-    const amount = Math.max(lift, footLift);
+    // a foot-only kick counts only once the knee has started lifting, so standing still with cropped ankles reads as 0
+    const amount = lift < 0.06 ? 0 : Math.max(lift, clamp(1 - span / 0.42, 0, 1));
     return { lift: amount, bend: clamp(amount * 0.9, 0, 1) };
   };
-  // screen-left leg mirrors the person's right leg, like looking in a mirror
-  const right = leg(landmarks[24], landmarks[26], landmarks[28]);
+  // the preview is mirrored, so the person's right leg shows on the screen's right side
   const left = leg(landmarks[23], landmarks[25], landmarks[27]);
+  const right = leg(landmarks[24], landmarks[26], landmarks[28]);
   if (!right.lift && !left.lift) return null;
-  return { l: right.lift, r: left.lift, bendL: right.bend, bendR: left.bend };
+  return { l: left.lift, r: right.lift, bendL: left.bend, bendR: right.bend };
 }
+
+// Full-body mirror: where the person is (follow target), how they lean, and both arm angles.
+// All coordinates are mirrored (x = 1 - lm.x) so they line up with the camera preview.
+function bodyMetrics(landmarks) {
+  const pt = (i) => {
+    const lm = landmarks[i];
+    if (!lm) return null;
+    return { x: 1 - lm.x, y: lm.y, v: lm.visibility ?? 1 };
+  };
+  const shL = pt(11);
+  const shR = pt(12);
+  if (!shL || !shR || shL.v < 0.45 || shR.v < 0.45) return null;
+
+  const shoulder = { x: (shL.x + shR.x) / 2, y: (shL.y + shR.y) / 2 };
+  const shoulderWidth = Math.max(0.04, Math.hypot(shL.x - shR.x, shL.y - shR.y));
+  const hipL = pt(23);
+  const hipR = pt(24);
+  const hipsVisible = Boolean(hipL && hipR && hipL.v >= 0.3 && hipR.v >= 0.3);
+
+  let center;
+  let torso;
+  let lean = 0;
+  if (hipsVisible) {
+    const hip = { x: (hipL.x + hipR.x) / 2, y: (hipL.y + hipR.y) / 2 };
+    torso = Math.max(0.08, Math.hypot(hip.x - shoulder.x, hip.y - shoulder.y));
+    center = { x: (shoulder.x + hip.x) / 2, y: (shoulder.y + hip.y) / 2 };
+    lean = clamp((shoulder.x - hip.x) / torso, -1, 1);
+  } else {
+    torso = Math.max(0.08, shoulderWidth * 1.15);
+    center = { x: shoulder.x, y: shoulder.y + shoulderWidth * 0.55 };
+  }
+
+  const armAngle = (shoulderPt, wristPt, sign) => {
+    if (!wristPt || wristPt.v < 0.4) return null;
+    const dx = (wristPt.x - shoulderPt.x) * sign;
+    const dy = wristPt.y - shoulderPt.y;
+    if (Math.hypot(dx, dy) < torso * 0.35) return null;
+    return clamp((Math.atan2(dx, dy) * 180) / Math.PI, 0, 178);
+  };
+  // mirrored preview: the person's left arm sits on the screen's left side, right arm on the right
+  const armL = armAngle(shL, pt(15), -1);
+  const armR = armAngle(shR, pt(16), 1);
+
+  const nose = pt(0);
+  const lookX =
+    nose && nose.v > 0.3 ? clamp((nose.x - shoulder.x) / shoulderWidth, -1, 1) : 0;
+
+  const earL = pt(7);
+  const earR = pt(8);
+  let headTilt;
+  if (earL && earR && earL.v > 0.35 && earR.v > 0.35) {
+    headTilt = clamp((Math.atan2(earR.y - earL.y, earR.x - earL.x) * 180) / Math.PI, -22, 22);
+  } else {
+    headTilt = clamp((Math.atan2(shR.y - shL.y, shR.x - shL.x) * 180) / Math.PI, -22, 22) * 0.5;
+  }
+
+  return { center, lean, armL, armR, headTilt, lookX, legs: poseLegs(landmarks) };
+}
+
+const MODE_LABEL = {
+  idle: 'idle · talk to me',
+  follow: 'following you',
+  dance: 'dancing',
+  sleep: 'sleeping',
+};
 
 function drawHex(ctx, x, y, r, angle) {
   ctx.beginPath();
@@ -118,9 +184,35 @@ export default function HandHolo() {
   const panelRef = useRef(null);
   const robotWrapRef = useRef(null);
   const posRef = useRef({ x: 0, y: 0, init: false });
+  const modeRef = useRef({ name: 'idle', until: 0 });
   const [status, setStatus] = useState('idle');
   const [message, setMessage] = useState('');
   const [handsSeen, setHandsSeen] = useState(0);
+  const [botMode, setBotMode] = useState('idle');
+  const [speech, setSpeech] = useState(null);
+
+  const applyMode = (name, ms = 0) => {
+    modeRef.current = { name, until: ms ? performance.now() + ms : 0 };
+    setBotMode(name);
+  };
+
+  const handleBotReply = ({ text, action }) => {
+    const robot = robotRef.current;
+    if (action) robot?.command(action);
+    if (action === 'dance') applyMode('dance', 18000);
+    else if (action === 'sleep') applyMode('sleep');
+    else if (action === 'wake' || action === 'stop' || action === 'follow') {
+      applyMode(status === 'live' ? 'follow' : 'idle');
+    }
+    robot?.command('talk', clamp(text.length * 0.05, 1.2, 6));
+    setSpeech({ text: text.length > 190 ? `${text.slice(0, 187)}…` : text, id: Date.now() });
+  };
+
+  useEffect(() => {
+    if (!speech) return undefined;
+    const timer = setTimeout(() => setSpeech(null), 7000);
+    return () => clearTimeout(timer);
+  }, [speech]);
 
   const placeRobotHome = () => {
     const panel = panelRef.current;
@@ -153,6 +245,7 @@ export default function HandHolo() {
     setMessage('');
     setHandsSeen(0);
     robotRef.current?.update(null);
+    applyMode('idle');
     placeRobotHome();
   };
 
@@ -318,28 +411,42 @@ export default function HandHolo() {
         }
       }
       const primary = result?.landmarks?.[0];
-      const legs = poseResult?.landmarks?.[0] ? poseLegs(poseResult.landmarks[0]) : null;
+      const poseLandmarks = poseResult?.landmarks?.[0];
+      const body = poseLandmarks ? bodyMetrics(poseLandmarks) : null;
       let metrics = primary ? handMetrics(primary) : null;
       if (metrics) {
-        metrics.legs = legs || undefined;
-      } else if (legs) {
-        metrics = { x: 0, y: 0, lean: 0, pinch: 0, curls: [0, 0, 0, 0], thumb: 0, tip: null, legs };
+        if (body) metrics.body = body;
+        if (body?.legs) metrics.legs = body.legs;
+      } else if (body) {
+        metrics = {
+          x: 0, y: 0, lean: 0, pinch: 0, curls: [0, 0, 0, 0], thumb: 0, tip: null,
+          body,
+          legs: body.legs ?? undefined,
+        };
       }
       metricsRef.current = metrics;
       robotRef.current?.update(metrics);
       if (landmarker) setHandsSeen(result?.landmarks?.length ?? 0);
+
+      const mode = modeRef.current;
+      const override =
+        mode.name === 'sleep' || (mode.name === 'dance' && performance.now() < mode.until);
+      if (!override) {
+        const nextMode = metrics ? 'follow' : 'idle';
+        if (mode.name !== nextMode) applyMode(nextMode);
+      }
 
       const panel = panelRef.current;
       const wrap = robotWrapRef.current;
       if (panel && wrap) {
         const maxX = Math.max(0, panel.clientWidth - wrap.offsetWidth - 8);
         const maxY = Math.max(0, panel.clientHeight - wrap.offsetHeight - 8);
-        const metrics = metricsRef.current;
         let targetX = maxX;
         let targetY = maxY;
-        if (metrics?.tip) {
-          targetX = clamp(metrics.tip.x * panel.clientWidth - wrap.offsetWidth / 2, 0, maxX);
-          targetY = clamp(metrics.tip.y * panel.clientHeight - wrap.offsetHeight * 0.16, 0, maxY);
+        const follow = metrics?.body?.center ?? metrics?.tip ?? null;
+        if (follow) {
+          targetX = clamp(follow.x * panel.clientWidth - wrap.offsetWidth / 2, 0, maxX);
+          targetY = clamp(follow.y * panel.clientHeight - wrap.offsetHeight * 0.5, 0, maxY);
         }
         const pos = posRef.current;
         if (!pos.init) {
@@ -347,8 +454,8 @@ export default function HandHolo() {
           pos.y = targetY;
           pos.init = true;
         } else {
-          pos.x += (targetX - pos.x) * 0.2;
-          pos.y += (targetY - pos.y) * 0.2;
+          pos.x += (targetX - pos.x) * 0.18;
+          pos.y += (targetY - pos.y) * 0.18;
         }
         wrap.style.transform = `translate(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px)`;
       }
@@ -487,7 +594,7 @@ export default function HandHolo() {
       ctx.font = '600 11px ui-monospace, SFMono-Regular, monospace';
       ctx.fillStyle = `rgba(125, 211, 252, ${pulse})`;
       ctx.textAlign = 'center';
-      ctx.fillText('SHOW YOUR HAND — MOVE YOUR LEGS', w / 2, h - 22);
+      ctx.fillText('STEP INTO FRAME — I WILL FOLLOW YOU', w / 2, h - 22);
       ctx.restore();
     }
   }
@@ -504,12 +611,12 @@ export default function HandHolo() {
           <Radar className="h-3.5 w-3.5" /> Holo-cam · try it
         </p>
         <h2 className="mt-3 font-display text-3xl font-black leading-tight sm:text-4xl">
-          Your hand is the controller.
+          Your body is the controller.
         </h2>
         <p className="mt-3 max-w-md text-sm leading-relaxed text-white/60 sm:text-base">
-          Turn on the camera, hold up a hand, and a wireframe twin copies every finger in real
-          time — while BOLT beside it mirrors your wrist rolls, hops and leg kicks. It is the
-          same gesture the projector sees when you wave the class through a question.
+          Turn on the camera and step into frame: a wireframe twin copies your hands while BOLT
+          follows you around the panel — arms, legs, lean and head tilt. Then talk to him below:
+          he answers, tells jokes, and dances on command.
         </p>
         <ul className="mt-5 space-y-2 text-sm text-white/55">
           <li className="flex items-center gap-2">
@@ -519,7 +626,10 @@ export default function HandHolo() {
             <ShieldCheck className="h-4 w-4 text-emerald-300" /> Runs on your device — video never leaves the browser
           </li>
           <li className="flex items-center gap-2">
-            <Bot className="h-4 w-4 text-cyan-300" /> Drag BOLT with your index finger, roll your wrist to spin it, raise your hand to hop, move a leg to kick — and it dances on its own when nobody is in frame
+            <Bot className="h-4 w-4 text-cyan-300" /> BOLT follows your body and mirrors both arms, leg kicks, leans and head tilt — and dances on his own when nobody is in frame
+          </li>
+          <li className="flex items-center gap-2">
+            <MessageCircle className="h-4 w-4 text-cyan-300" /> Type or use your voice: “dance”, “jump”, “follow me”, “tell me a joke”, “what is 12 × 8?” — BOLT understands and answers
           </li>
           <li className="flex items-center gap-2">
             <Lock className="h-4 w-4 text-violet-300" /> Off until you press the button
@@ -628,9 +738,17 @@ export default function HandHolo() {
                 ref={robotWrapRef}
                 className="absolute left-0 top-0 flex flex-col items-end will-change-transform"
               >
+                {speech && (
+                  <div
+                    key={speech.id}
+                    className="pointer-events-none absolute bottom-full right-0 mb-1.5 w-max max-w-[220px] rounded-2xl rounded-br-sm bg-cyan-300/15 px-3 py-1.5 text-left text-[11px] font-semibold leading-snug text-cyan-50 shadow-[0_0_28px_-8px_rgba(34,211,238,0.7)] ring-1 ring-inset ring-cyan-300/40 backdrop-blur-md"
+                  >
+                    {speech.text}
+                  </div>
+                )}
                 <HoloRobot ref={robotRef} className="h-32 w-auto drop-shadow-[0_0_18px_rgba(34,211,238,0.35)] sm:h-40" />
                 <span className="mt-0.5 rounded-full bg-black/40 px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.18em] text-cyan-200/70 ring-1 ring-inset ring-cyan-300/20 backdrop-blur">
-                  BOLT · hand-linked
+                  BOLT · {MODE_LABEL[botMode] ?? botMode}
                 </span>
               </div>
             </div>
@@ -651,6 +769,8 @@ export default function HandHolo() {
             </div>
           </div>
         </div>
+
+        <BoltChat camLive={status === 'live'} onReply={handleBotReply} />
       </motion.div>
     </section>
   );
