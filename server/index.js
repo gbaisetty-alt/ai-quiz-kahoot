@@ -414,6 +414,202 @@ function createRoom(socket, quiz) {
   return room;
 }
 
+/** @type {Map<string, Duel>} */
+const duels = new Map();
+
+const DUEL_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const DUEL_REVEAL_MS = 1_800;
+const DUEL_GRACE_MS = 20_000;
+const DUEL_REMATCH_WINDOW_MS = 60_000;
+
+function makeDuelCode() {
+  let code;
+  do {
+    code = Array.from(
+      { length: 5 },
+      () => DUEL_CODE_ALPHABET[Math.floor(Math.random() * DUEL_CODE_ALPHABET.length)],
+    ).join('');
+  } while (duels.has(code));
+  return code;
+}
+
+function normalizeDuelQuestions(raw) {
+  const list = Array.isArray(raw) ? raw : [];
+  if (list.length === 0) throw newError('A duel needs at least one question.');
+  if (list.length > 20) throw newError('A duel can have at most 20 questions.');
+  return list.map((q, i) => {
+    const text = cleanText(q?.text, 200);
+    if (!text) throw newError(`Question ${i + 1} needs a question.`);
+    const rawOptions = Array.isArray(q?.options) ? q.options : [];
+    if (rawOptions.length !== 4) {
+      throw newError(`Question ${i + 1} needs exactly 4 answer options.`);
+    }
+    const options = rawOptions.map((opt) => cleanText(opt, 80));
+    if (options.some((opt) => !opt)) {
+      throw newError(`Question ${i + 1} has an empty answer option.`);
+    }
+    if (!Number.isInteger(q?.correctIndex) || q.correctIndex < 0 || q.correctIndex > 3) {
+      throw newError(`Question ${i + 1} needs a correct answer selected.`);
+    }
+    const seconds = Number(q?.timeLimit);
+    const timeLimit = Number.isFinite(seconds)
+      ? Math.min(60, Math.max(5, Math.round(seconds)))
+      : 15;
+    return { text, options, correctIndex: q.correctIndex, timeLimit };
+  });
+}
+
+function duelRoster(duel) {
+  return [...duel.players.values()];
+}
+
+function duelStatePayload(duel) {
+  const q = duel.questions[duel.index];
+  return {
+    code: duel.code,
+    index: duel.index,
+    total: duel.questions.length,
+    question: q?.text ?? '',
+    options: q?.options ?? [],
+    timeLimit: q?.timeLimit ?? 0,
+    endsAt: duel.questionEndsAt,
+    matchEndsAt: duel.matchEndsAt,
+    serverNow: Date.now(),
+    players: duelRoster(duel).map((p) => ({
+      id: p.id,
+      name: p.name,
+      avatar: p.avatar,
+      score: p.score,
+      connected: p.connected,
+      answered: duel.answers.has(p.id),
+    })),
+  };
+}
+
+function clearDuelTimers(duel) {
+  clearTimeout(duel.timer);
+  clearTimeout(duel.revealTimer);
+  clearTimeout(duel.matchTimer);
+  clearTimeout(duel.graceTimer);
+  clearTimeout(duel.deleteTimer);
+}
+
+function endDuel(duel, reason) {
+  if (duel.status === 'ended') return;
+  clearDuelTimers(duel);
+  duel.status = 'ended';
+  duel.endedAt = Date.now();
+  const roster = duelRoster(duel);
+  const [first, second] = roster;
+  let winner = 'draw';
+  if (first && second) {
+    winner = first.score > second.score ? 'a' : second.score > first.score ? 'b' : 'draw';
+  } else if (first) {
+    winner = 'a';
+  } else if (second) {
+    winner = 'b';
+  }
+  io.to(duel.code).emit('duel:end', {
+    code: duel.code,
+    reason,
+    winner,
+    players: roster.map((p) => ({
+      id: p.id,
+      name: p.name,
+      avatar: p.avatar,
+      score: p.score,
+      connected: p.connected,
+    })),
+  });
+  duel.deleteTimer = setTimeout(() => {
+    if (duels.get(duel.code) === duel) duels.delete(duel.code);
+  }, DUEL_REMATCH_WINDOW_MS);
+}
+
+function startDuelQuestion(duel) {
+  duel.index += 1;
+  const q = duel.questions[duel.index];
+  if (!q) return endDuel(duel, 'finished');
+  duel.status = 'question';
+  duel.answers = new Map();
+  duel.questionStartedAt = Date.now();
+  duel.questionEndsAt = duel.questionStartedAt + q.timeLimit * 1000;
+  io.to(duel.code).emit('duel:state', duelStatePayload(duel));
+  clearTimeout(duel.timer);
+  duel.timer = setTimeout(() => revealDuelQuestion(duel, 'timeout'), q.timeLimit * 1000 + 150);
+}
+
+function revealDuelQuestion(duel, reason) {
+  if (duel.status !== 'question') return;
+  clearTimeout(duel.timer);
+  duel.status = 'reveal';
+  const q = duel.questions[duel.index];
+  io.to(duel.code).emit('duel:reveal', {
+    code: duel.code,
+    index: duel.index,
+    total: duel.questions.length,
+    question: q.text,
+    options: q.options,
+    correctIndex: q.correctIndex,
+    reason,
+    matchEndsAt: duel.matchEndsAt,
+    players: duelRoster(duel).map((p) => {
+      const ans = duel.answers.get(p.id);
+      return {
+        id: p.id,
+        name: p.name,
+        avatar: p.avatar,
+        score: p.score,
+        choice: ans ? ans.choice : null,
+        correct: Boolean(ans?.correct),
+        points: ans?.points ?? 0,
+      };
+    }),
+  });
+  clearTimeout(duel.revealTimer);
+  duel.revealTimer = setTimeout(() => {
+    if (duels.get(duel.code) !== duel) return;
+    if (duel.index + 1 >= duel.questions.length) endDuel(duel, 'finished');
+    else startDuelQuestion(duel);
+  }, DUEL_REVEAL_MS);
+}
+
+function beginDuel(duel) {
+  duel.status = 'question';
+  duel.index = -1;
+  duel.startedAt = Date.now();
+  const matchMs = duel.questions.reduce((sum, q) => sum + q.timeLimit * 1000, 0);
+  duel.matchEndsAt = duel.startedAt + matchMs;
+  clearTimeout(duel.matchTimer);
+  duel.matchTimer = setTimeout(() => {
+    if (duels.get(duel.code) === duel) endDuel(duel, 'time-up');
+  }, matchMs + 200);
+  startDuelQuestion(duel);
+}
+
+function detachDuelSocket(socket) {
+  const code = socket.data.duelCode;
+  if (!code) return;
+  const duel = duels.get(code);
+  if (duel) {
+    const player = duel.players.get(socket.data.duelPlayerId);
+    if (player && player.socketId === socket.id) {
+      player.connected = false;
+      player.socketId = null;
+      io.to(code).emit('duel:state', duelStatePayload(duel));
+      if (duel.status !== 'ended') {
+        clearTimeout(duel.graceTimer);
+        duel.graceTimer = setTimeout(() => {
+          if (duels.get(code) === duel) endDuel(duel, 'opponent-left');
+        }, DUEL_GRACE_MS);
+      }
+    }
+  }
+  socket.leave(code);
+  delete socket.data.duelCode;
+  delete socket.data.duelPlayerId;
+}
+
 io.on('connection', (socket) => {
   socket.on('host:create', (payload, ack) => {
     if (typeof ack !== 'function') return;
@@ -619,6 +815,181 @@ io.on('connection', (socket) => {
     detachPlayerSocket(socket);
   });
 
+  socket.on('duel:create', (payload, ack) => {
+    if (typeof ack !== 'function') return;
+    try {
+      const name = cleanText(payload?.name, 16);
+      if (!name) return ack({ ok: false, error: 'Pick a nickname to duel with.' });
+      const questions = normalizeDuelQuestions(payload?.questions);
+      if (socket.data.duelCode) detachDuelSocket(socket);
+      const code = makeDuelCode();
+      const duel = {
+        code,
+        questions,
+        status: 'lobby',
+        index: -1,
+        players: new Map(),
+        answers: new Map(),
+        startedAt: 0,
+        questionStartedAt: 0,
+        questionEndsAt: 0,
+        matchEndsAt: 0,
+        endedAt: 0,
+        timer: null,
+        revealTimer: null,
+        matchTimer: null,
+        graceTimer: null,
+        deleteTimer: null,
+        createdAt: Date.now(),
+      };
+      const player = {
+        id: randomUUID(),
+        name,
+        avatar: isAvatarId(payload?.avatar) ? payload.avatar : randomAvatarId(),
+        score: 0,
+        connected: true,
+        socketId: socket.id,
+      };
+      duel.players.set(player.id, player);
+      duels.set(code, duel);
+      socket.join(code);
+      socket.data.duelCode = code;
+      socket.data.duelPlayerId = player.id;
+      ack({
+        ok: true,
+        code,
+        playerId: player.id,
+        name: player.name,
+        avatar: player.avatar,
+        questionCount: questions.length,
+      });
+    } catch (err) {
+      ack({ ok: false, error: err.expose ? err.message : 'Could not start the duel.' });
+    }
+  });
+
+  socket.on('duel:join', (payload, ack) => {
+    if (typeof ack !== 'function') return;
+    const code = cleanText(payload?.code, 5).toUpperCase();
+    const duel = duels.get(code);
+    if (!duel) return ack({ ok: false, error: 'No duel found with that code.' });
+    if (duel.status !== 'lobby') {
+      return ack({ ok: false, error: 'That duel has already started.' });
+    }
+    if (duel.players.size >= 2) return ack({ ok: false, error: 'That duel is full.' });
+    const name = cleanText(payload?.name, 16);
+    if (!name) return ack({ ok: false, error: 'Pick a nickname to join.' });
+    const taken = [...duel.players.values()].some(
+      (p) => p.connected && p.name.toLowerCase() === name.toLowerCase(),
+    );
+    if (taken) return ack({ ok: false, error: 'That nickname is taken. Try another.' });
+    if (socket.data.duelCode) detachDuelSocket(socket);
+    const player = {
+      id: randomUUID(),
+      name,
+      avatar: isAvatarId(payload?.avatar) ? payload.avatar : randomAvatarId(),
+      score: 0,
+      connected: true,
+      socketId: socket.id,
+    };
+    duel.players.set(player.id, player);
+    socket.data.duelCode = code;
+    socket.data.duelPlayerId = player.id;
+    socket.join(code);
+    ack({ ok: true, code, playerId: player.id, name: player.name, avatar: player.avatar });
+    beginDuel(duel);
+  });
+
+  socket.on('duel:rejoin', (payload, ack) => {
+    if (typeof ack !== 'function') return;
+    const code = cleanText(payload?.code, 5).toUpperCase();
+    const duel = duels.get(code);
+    if (!duel) return ack({ ok: false, error: 'That duel has ended.' });
+    const player = duel.players.get(String(payload?.playerId ?? ''));
+    if (!player) return ack({ ok: false, error: 'Your spot in this duel is gone.' });
+    clearTimeout(duel.graceTimer);
+    const previousSocket = player.socketId;
+    player.socketId = socket.id;
+    player.connected = true;
+    socket.data.duelCode = code;
+    socket.data.duelPlayerId = player.id;
+    socket.join(code);
+    if (previousSocket && previousSocket !== socket.id) {
+      io.in(previousSocket).socketsLeave(code);
+    }
+    io.to(code).emit('duel:state', duelStatePayload(duel));
+    ack({
+      ok: true,
+      code,
+      playerId: player.id,
+      status: duel.status,
+      index: duel.index,
+      player: { id: player.id, name: player.name, avatar: player.avatar, score: player.score },
+      state: duelStatePayload(duel),
+    });
+  });
+
+  socket.on('duel:answer', (payload, ack) => {
+    if (typeof ack !== 'function') return;
+    const duel = duels.get(socket.data.duelCode);
+    if (!duel) return ack({ ok: false, error: 'Duel not found.' });
+    const player = duel.players.get(socket.data.duelPlayerId);
+    if (!player) return ack({ ok: false, error: 'You are not in this duel.' });
+    if (duel.status !== 'question') return ack({ ok: false, error: 'Answers are closed.' });
+    if (duel.answers.has(player.id)) return ack({ ok: false, error: 'You already answered.' });
+    const choice = payload?.choice;
+    if (!Number.isInteger(choice) || choice < 0 || choice > 3) {
+      return ack({ ok: false, error: 'Invalid answer.' });
+    }
+    const now = Date.now();
+    if (now > duel.questionEndsAt + 250) return ack({ ok: false, error: 'Too late!' });
+    const q = duel.questions[duel.index];
+    const correct = choice === q.correctIndex;
+    const remaining = Math.max(0, duel.questionEndsAt - now);
+    const points = correct ? Math.round(1000 * (remaining / (q.timeLimit * 1000))) : 0;
+    duel.answers.set(player.id, { choice, correct, points });
+    player.score += points;
+    ack({ ok: true, points });
+    io.to(duel.code).emit('duel:state', duelStatePayload(duel));
+    const active = duelRoster(duel).filter((p) => p.connected);
+    if (active.length >= 2 && active.every((p) => duel.answers.has(p.id))) {
+      clearTimeout(duel.timer);
+      duel.revealTimer = setTimeout(() => revealDuelQuestion(duel, 'all-answered'), 450);
+    }
+  });
+
+  socket.on('duel:rematch', (payload, ack) => {
+    if (typeof ack !== 'function') return;
+    const duel = duels.get(socket.data.duelCode);
+    if (!duel) return ack({ ok: false, error: 'That duel has ended.' });
+    if (duel.status !== 'ended') return ack({ ok: false, error: 'The duel is still running.' });
+    if (Date.now() - duel.endedAt > DUEL_REMATCH_WINDOW_MS) {
+      return ack({ ok: false, error: 'That duel expired. Start a new one.' });
+    }
+    const roster = duelRoster(duel);
+    if (roster.length !== 2 || roster.some((p) => !p.connected)) {
+      return ack({ ok: false, error: 'Both duelists need to be here for a rematch.' });
+    }
+    let questions = duel.questions;
+    if (Array.isArray(payload?.questions)) {
+      try {
+        questions = normalizeDuelQuestions(payload.questions);
+      } catch {
+        questions = duel.questions;
+      }
+    }
+    clearTimeout(duel.deleteTimer);
+    duel.questions = questions;
+    for (const p of roster) p.score = 0;
+    duel.status = 'lobby';
+    beginDuel(duel);
+    ack({ ok: true });
+  });
+
+  socket.on('duel:leave', () => {
+    detachDuelSocket(socket);
+  });
+
   socket.on('time:sync', (ack) => {
     if (typeof ack === 'function') ack({ serverNow: Date.now() });
   });
@@ -647,6 +1018,28 @@ io.on('connection', (socket) => {
         maybeEndEarly(playerRoom);
       }
     }
+
+    const duel = duels.get(socket.data.duelCode);
+    if (duel) {
+      const player = duel.players.get(socket.data.duelPlayerId);
+      if (player && player.socketId === socket.id) {
+        player.connected = false;
+        player.socketId = null;
+        if (duel.status === 'lobby') {
+          clearDuelTimers(duel);
+          duels.delete(duel.code);
+          if (socket.data.duelCode === duel.code) socket.data.duelCode = null;
+          return;
+        }
+        io.to(duel.code).emit('duel:state', duelStatePayload(duel));
+        if (duel.status !== 'ended') {
+          clearTimeout(duel.graceTimer);
+          duel.graceTimer = setTimeout(() => {
+            if (duels.get(duel.code) === duel) endDuel(duel, 'opponent-left');
+          }, DUEL_GRACE_MS);
+        }
+      }
+    }
   });
 });
 
@@ -656,6 +1049,13 @@ const janitor = setInterval(() => {
     if (room.createdAt < cutoff) {
       io.to(room.pin).emit('game:closed', { reason: 'expired' });
       destroyRoom(room);
+    }
+  }
+  for (const duel of duels.values()) {
+    if (duel.createdAt < cutoff) {
+      clearDuelTimers(duel);
+      io.to(duel.code).emit('duel:end', { code: duel.code, reason: 'expired', winner: null, players: [] });
+      duels.delete(duel.code);
     }
   }
 }, 30 * 60 * 1000);

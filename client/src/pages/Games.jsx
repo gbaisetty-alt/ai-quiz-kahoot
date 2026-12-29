@@ -7,11 +7,15 @@ import {
   Calculator,
   Car,
   Crown,
+  Grid2x2,
   Lock,
   Play,
   RotateCcw,
   Sparkles,
+  Swords,
+  Timer,
   Trophy,
+  Zap,
 } from 'lucide-react';
 import Brand from '../components/Brand.jsx';
 import Button from '../components/Button.jsx';
@@ -27,6 +31,9 @@ const CarRace = lazy(() => import('../games/CarRace.jsx'));
 const MathGame = lazy(() => import('../games/MathGame.jsx'));
 const ReasoningGame = lazy(() => import('../games/ReasoningGame.jsx'));
 const ChessGame = lazy(() => import('../games/ChessGame.jsx'));
+const MatrixRecall = lazy(() => import('../games/MatrixRecall.jsx'));
+const DuelGame = lazy(() => import('../games/DuelGame.jsx'));
+const TimeAttack = lazy(() => import('../games/TimeAttack.jsx'));
 
 const GAMES = [
   {
@@ -77,6 +84,45 @@ const GAMES = [
     bar: 'from-emerald-300 to-teal-400',
     Component: ChessGame,
   },
+  {
+    id: 'recall',
+    title: 'Matrix Recall',
+    tag: 'Memory grid',
+    blurb:
+      'Cells flash in a pattern inside a glowing grid — memorise them and tap them back in order before the recall timer runs out. Bigger grids and faster flashes as you climb.',
+    icon: Grid2x2,
+    accent: 'text-lime-300',
+    chip: 'bg-lime-300/10 ring-lime-300/25',
+    bar: 'from-lime-300 to-emerald-400',
+    Component: MatrixRecall,
+  },
+];
+
+const SPECIALS = [
+  {
+    id: 'duel',
+    title: 'Duel Arena',
+    tag: '1v1 vs a student',
+    blurb:
+      'Head-to-head duels over the same questions. Share a 5-letter code, answer against a per-question timer, and watch a match clock count down for the whole duel. Fastest correct answer takes the round.',
+    icon: Swords,
+    accent: 'text-rose-300',
+    chip: 'bg-rose-300/10 ring-rose-300/25',
+    bar: 'from-rose-300 to-orange-400',
+    Component: DuelGame,
+  },
+  {
+    id: 'blitz',
+    title: 'Time Attack',
+    tag: '60-second blitz',
+    blurb:
+      'One minute, as many questions as you can. Math and logic mixed together, streak bonuses for fast correct answers, and a 3-second penalty for every miss. Your personal best is saved on this device.',
+    icon: Timer,
+    accent: 'text-amber-300',
+    chip: 'bg-amber-300/10 ring-amber-300/25',
+    bar: 'from-amber-300 to-yellow-400',
+    Component: TimeAttack,
+  },
 ];
 
 function PageBackdrop() {
@@ -116,14 +162,24 @@ function PageHeader() {
 export default function Games() {
   const [activeId, setActiveId] = useState(null);
   const [level, setLevel] = useState(null);
+  const [specialId, setSpecialId] = useState(null);
   const [progress, setProgress] = useState(() =>
     loadAllProgress(GAMES.map((game) => game.id)),
   );
 
   const game = GAMES.find((item) => item.id === activeId) || null;
+  const special = SPECIALS.find((item) => item.id === specialId) || null;
 
   const openGame = (id) => {
     setActiveId(id);
+    setLevel(null);
+    setSpecialId(null);
+    window.scrollTo({ top: 0 });
+  };
+
+  const openSpecial = (id) => {
+    setSpecialId(id);
+    setActiveId(null);
     setLevel(null);
     window.scrollTo({ top: 0 });
   };
@@ -131,6 +187,7 @@ export default function Games() {
   const closeGame = () => {
     setActiveId(null);
     setLevel(null);
+    setSpecialId(null);
     window.scrollTo({ top: 0 });
   };
 
@@ -157,7 +214,36 @@ export default function Games() {
       <PageBackdrop />
       <PageHeader />
 
-      {game && level !== null ? (
+      {special ? (
+        <main className="relative z-10 mx-auto w-full max-w-3xl px-5 pb-16 sm:px-8">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={closeGame}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-2 text-sm font-bold text-white/80 ring-1 ring-inset ring-white/15 transition hover:bg-white/15 hover:text-white"
+            >
+              <ArrowLeft className="h-4 w-4" /> All games
+            </button>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold ring-1 ring-inset ${special.chip} ${special.accent}`}
+            >
+              <special.icon className="h-3.5 w-3.5" /> {special.title}
+            </span>
+          </div>
+
+          <div className="mt-5">
+            <Suspense
+              fallback={
+                <div className="glass grid h-72 place-items-center rounded-3xl text-sm text-white/50">
+                  Loading…
+                </div>
+              }
+            >
+              <special.Component onExit={closeGame} />
+            </Suspense>
+          </div>
+        </main>
+      ) : game && level !== null ? (
         <main className="relative z-10 mx-auto w-full max-w-3xl px-5 pb-16 sm:px-8">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button
@@ -305,7 +391,7 @@ export default function Games() {
           <section className="max-w-2xl pt-4 sm:pt-10">
             <span className="inline-flex items-center gap-2 rounded-full bg-cyan-300/10 px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-cyan-100 ring-1 ring-inset ring-cyan-300/25">
               <Sparkles className="h-3.5 w-3.5 text-cyan-300" />
-              Arcade · 4 games · 100 levels each
+              Arcade · 5 games · 100 levels each · duels & blitz
             </span>
             <h1 className="mt-4 font-display text-[clamp(2.2rem,6vw,3.8rem)] font-black leading-[1.02] tracking-tight">
               The QuizBlitz{' '}
@@ -314,8 +400,9 @@ export default function Games() {
               </span>
             </h1>
             <p className="mt-4 max-w-xl text-base leading-relaxed text-white/65">
-              Four games, one hundred levels each. Every level gets harder — faster traffic,
-              bigger numbers, sneakier puzzles, sharper chess. Beat a level to unlock the next.
+              Five games with one hundred levels each, plus timed competition modes. Every level gets
+              harder — faster traffic, bigger numbers, sneakier puzzles, sharper chess, bigger memory
+              grids. Beat a level to unlock the next, or jump into a 1v1 duel and a 60-second blitz.
               Progress is saved in this browser, no account needed.
             </p>
           </section>
@@ -372,8 +459,53 @@ export default function Games() {
             })}
           </section>
 
+          <section className="mt-10">
+            <div className="flex items-center gap-2">
+              <Zap className="h-4 w-4 text-accent" />
+              <h2 className="font-display text-lg font-extrabold tracking-tight">
+                Competitions & timed modes
+              </h2>
+            </div>
+            <p className="mt-1 text-sm text-white/50">
+              No levels here — these are short, timed competitions you can run between quizzes.
+            </p>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2 sm:gap-5">
+              {SPECIALS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <article
+                    key={item.id}
+                    className="glass flex flex-col rounded-3xl p-5 transition hover:ring-1 hover:ring-inset hover:ring-cyan-300/25 sm:p-6"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <span
+                        className={`grid h-12 w-12 place-items-center rounded-2xl ring-1 ring-inset ${item.chip} ${item.accent}`}
+                      >
+                        <Icon className="h-6 w-6" />
+                      </span>
+                      <span className="rounded-full bg-white/5 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white/50 ring-1 ring-inset ring-white/10">
+                        {item.tag}
+                      </span>
+                    </div>
+                    <h3 className="mt-4 font-display text-2xl font-extrabold tracking-tight">
+                      {item.title}
+                    </h3>
+                    <p className="mt-1.5 flex-1 text-sm leading-relaxed text-white/60">{item.blurb}</p>
+                    <div className="mt-4">
+                      <Button onClick={() => openSpecial(item.id)} className="w-full sm:w-auto">
+                        <Play className="h-4 w-4" fill="currentColor" /> Play
+                        <ArrowRight className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+
           <p className="mt-10 text-center text-xs text-white/35">
-            Tip: play a few levels with your class as a warm-up before a quiz — or between rounds.
+            Tip: play a few levels with your class as a warm-up before a quiz — or settle a debate
+            with a duel.
           </p>
         </main>
       )}

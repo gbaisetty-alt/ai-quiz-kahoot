@@ -7,7 +7,7 @@ A real-time, multiplayer live quiz game inspired by Kahoot. The host runs the ga
 - Landing page with **Host a Quiz** and **Join a Game** flows
 - Quiz builder: title, unlimited questions (up to 50), 4 answers each, correct answer, per-question timer (presets or any custom value from 10–60s)
 - **QuizBlitz Bot** (offline, no account, no API key): a chat panel in the quiz builder. Paste notes or attach up to 3 files (PDF, DOCX, TXT, MD, CSV, JSON; 8 MB each — extracted in the browser, nothing is uploaded), then command it in plain language: `make 10 hard questions`, `add 5 easy`, `replace with 8`, `summarize this`, `clear`, `help`. Choose **Add** to append to the questions you already wrote or **Replace** to swap them in. Questions are built from your own material as fill-in-the-blank, definition, true/false, and which-is-which items with four options each
-- **The QuizBlitz Arcade** (`/games`): four browser games with **100 levels each** and difficulty that rises with every level. Progress (unlocked levels + best score per level) is saved on the device. **Neon Drift** (car racing — dodge traffic, faster and denser each level, swerving cars from level 25, oncoming traffic from 50, two-way lanes from 75; drag or arrow keys), **Number Crunch** (math — 5 questions per level, 3 lives, from single-digit addition up to two-digit products, powers and remainders), **Mind Maze** (reasoning — number/letter series, odd-one-out, code words, analogies), **Blitz Chess** (play White against an AI that gets deeper and less blunder-prone each level, from Beginner to Grandmaster)
+- **The QuizBlitz Arcade** (`/games`): browser games with **100 levels each** and difficulty that rises with every level, plus timed competition modes (duels, blitz). Progress (unlocked levels + best score per level) is saved on the device. **Neon Drift** (car racing — dodge traffic, faster and denser each level, swerving cars from level 25, oncoming traffic from 50, two-way lanes from 75; drag or arrow keys), **Number Crunch** (math — 5 questions per level, 3 lives, from single-digit addition up to two-digit products, powers and remainders), **Mind Maze** (reasoning — number/letter series, odd-one-out, code words, analogies), **Blitz Chess** (play White against an AI that gets deeper and less blunder-prone each level, from Beginner to Grandmaster), **Matrix Recall** (memory — flash sequences on a grid, recall them in order; 100 levels from 3-cell sequences up to 12), **Time Attack** (60-second blitz — answer as many questions as you can, streak bonuses, personal best saved locally), **Duel Arena** (1v1 head-to-head — same questions, same clock, fastest correct answer wins the round; share a 5-letter code)
 - **Difficulty labels**: every question can be tagged **Easy**, **Medium**, or **Hard** in the editor. Bot-drafted questions arrive pre-labelled, and the badge is shown on the host screen and on players' phones while the question is live
 - **Holo-cam hand tracking**: the landing page has an optional webcam demo that draws a glowing wireframe twin of your hand (MediaPipe HandLandmarker, up to two hands × 21 points). It only starts when you press the button, and video never leaves the browser — no server, no uploads
 - **BOLT the holo-bot**: a robot drawn next to the camera feed that copies your body — it slides with your palm, spins with your wrist, hops when you lift your hand, raises its arms as your fingers extend, blinks when you pinch thumb and index together, and kicks its articulated legs when you move yours (body-pose tracking). When nobody is in frame it dances on its own
@@ -114,9 +114,9 @@ PDF and DOCX text extraction runs entirely in the browser (`pdfjs-dist` and `mam
 
 The server still exposes `POST /api/ai/quiz` for programmatic use, but the app's UI no longer calls it and the bot never needs it. To use it, add `OPENAI_API_KEY` (and optionally `OPENAI_MODEL`, default `gpt-4o-mini`) to your host environment. A ChatGPT Plus subscription does **not** include API access — the key needs its own billing. The endpoint is rate-limited to 5 requests per IP per 10 minutes and caps questions at 15.
 
-## Arcade — four games, 100 levels each
+## Arcade — seven games, 100 levels each (plus timed competitions)
 
-Open **Games** from the landing page (or go to `/games`). Each game has 100 levels; level 1 is open and clearing a level unlocks the next. The level grid shows cleared (gold), unlocked, and locked levels, plus your best score per level. **Reset progress** clears saved progress for that game. Progress lives in `localStorage` under `quizblitz:game:<id>`, per device and per browser — nothing is sent to the server.
+Open **Games** from the landing page (or go to `/games`). Each level-based game has 100 levels; level 1 is open and clearing a level unlocks the next. The level grid shows cleared (gold), unlocked, and locked levels, plus your best score per level. **Reset progress** clears saved progress for that game. Progress lives in `localStorage` under `quizblitz:game:<id>`, per device and per browser — nothing is sent to the server. Timed competitions (duels, blitz) run live against other players or the clock.
 
 | Game | How it plays | Difficulty ramp |
 | --- | --- | --- |
@@ -124,8 +124,11 @@ Open **Games** from the landing page (or go to `/games`). Each game has 100 leve
 | **Number Crunch** (math) | 5 questions per level, 3 lives, numpad or keyboard entry. 100 points per correct answer; lives left add a 50-point bonus each. | 10 bands of 10 levels: single-digit addition → subtraction & teen addition → times tables & 2-digit sums → division & 2-digit × 1-digit → order of operations → percentages, negatives & missing numbers → simple equations & squares → multi-step & factors → both-sides equations & ratios → two-digit products, powers & remainders |
 | **Mind Maze** (reasoning) | 5 multiple-choice puzzles per level, 3 lives: number series, letter series, odd one out, Caesar code words, and analogies. | Larger steps, harder sequences (second-order, interleaved, Fibonacci, cubes), primes/powers/squares tricks, and wider numeric ranges at higher levels |
 | **Blitz Chess** | You play White against an AI. Tap a piece to see its legal moves (dots = move, ring = capture); promotion is automatic to queen. Checkmate wins the level; stalemate is a draw. | AI search depth 1 → 4 plies, thinking budget 60 → 1200 ms, blunder chance 55% → 0%, from Beginner to Grandmaster |
+| **Matrix Recall** (memory) | Watch a sequence of cells flash on a grid, then tap them in the same order. 3 lives per level; a wrong tap loses a life and replays the sequence. | Sequence length 3 → 12 across 100 levels; grid grows from 3×3 to 6×6; flash speed tightens every 10 levels |
+| **Time Attack** (blitz) | 60 seconds on the clock. Answer as many quiz questions as you can; each correct answer in a row adds a streak bonus (+10% per consecutive correct, capped at +100%). Wrong answers cost 3 seconds. Personal best is saved locally. | Question pool scales with time; streak bonuses reward speed and accuracy |
+| **Duel Arena** (1v1) | Create a duel to get a 5-letter code, share it, and a challenger joins from their phone. Same questions, same clock — fastest correct answer wins the round (speed points = round(1000 × remaining / total)). Match has a 3-minute clock; rounds advance automatically. | Duel questions are built from your quiz material (1–20 questions, 4 options each, timer 5–60s per question). Rematch available after the duel ends. |
 
-Each level is generated deterministically from the level number, so a level is always the same puzzle for everyone. Score formulas: race `level × 100 + lives × 50`, math/reasoning `100 per correct answer + lives × 50`, chess `level × 100`.
+Each level is generated deterministically from the level number, so a level is always the same puzzle for everyone. Score formulas: race `level × 100 + lives × 50`, math/reasoning `100 per correct answer + lives × 50`, chess `level × 100`, matrix recall `sequence length × 100 + lives × 50`, time attack `correct answers × 100 + streak bonus`, duel `speed points per correct answer (max 1000)`.
 
 ## How to play
 
@@ -155,7 +158,7 @@ points = correct ? Math.round(1000 * (timeRemaining / totalTime)) : 0
 │   └── src/
 │       ├── main.jsx, App.jsx, index.css
 │       ├── components/         # Brand, Shape, TimerRing, Confetti, LeaderboardList, Button
-│       ├── games/              # CarRace, ChessGame, MathGame, ReasoningGame
+│       ├── games/              # CarRace, ChessGame, MathGame, ReasoningGame, MatrixRecall, TimeAttack, DuelGame
 │       ├── lib/                # socket client, answer palette, quizBot, mathLevels, reasoningLevels, chessEngine, gameProgress, file text extraction
 │       └── pages/              # Landing, CreateQuiz, Join, HostGame, PlayerGame, Games
 ├── server/
@@ -171,8 +174,10 @@ points = correct ? Math.round(1000 * (timeRemaining / totalTime)) : 0
 | --- | --- | --- |
 | host → server | `host:create`, `host:rejoin`, `host:start`, `host:next`, `host:continue`, `host:end`, `host:leave` | Create/restore a room and drive the game loop |
 | player → server | `player:join`, `player:rejoin`, `player:answer`, `player:leave` | Join, reconnect, answer a question, leave |
+| duel → server | `duel:create`, `duel:join`, `duel:answer`, `duel:rematch`, `duel:leave`, `duel:rejoin` | Create/join a 1v1 duel, answer, rematch, leave, rejoin after refresh |
 | any client → server | `time:sync` | Returns the server clock so every device's countdown agrees |
 | server → room | `room:players`, `game:question`, `game:answerCount`, `game:reveal`, `game:leaderboard`, `game:podium`, `game:closed`, `game:hostAway`, `game:hostBack` | Broadcast authoritative state |
+| server → duel | `duel:state`, `duel:reveal`, `duel:end` | Broadcast duel question, round results, and final outcome |
 
 The server validates quiz payloads (1–50 questions, exactly 4 non-empty answers, one correct index, timer clamped to 10–60s), sanitizes nicknames/text, and enforces a 200-player room cap.
 
